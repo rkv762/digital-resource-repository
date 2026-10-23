@@ -46,6 +46,13 @@ services:
 
   clamav:
     image: clamav/clamav:stable
+    # The 'stable' tag publishes no linux/arm64 manifest (confirmed: it 404s
+    # on Apple Silicon with "no matching manifest for linux/arm64/v8").
+    # Forcing amd64 makes Docker Desktop transparently emulate it (Rosetta on
+    # recent Docker Desktop, QEMU otherwise) instead of failing outright —
+    # slower to start, but correct on both Apple Silicon and Intel/Linux
+    # hosts without needing a different, less-trustworthy third-party image.
+    platform: linux/amd64
     restart: unless-stopped
     ports: ["3310:3310"]
     volumes: ["clamdata:/var/lib/clamav"]
