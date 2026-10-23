@@ -15,20 +15,28 @@
 //   in this app's own code, so script-src has no 'unsafe-inline' and no
 //   'unsafe-eval'. If a future phase adds next/script or an analytics
 //   snippet, this is the one place to extend script-src, not somewhere ad hoc.
-// - frame-src/frame-ancestors are both 'self', not 'none': FR-6.6's PDF/
-//   Office-preview iframes and the SCORM player's launch iframe
-//   (components/MediaPlayer.tsx, components/ScormPlayer.tsx) all point at
-//   this app's own routes (app/api/items/[id]/stream,
-//   app/api/gallery/[id]/files/[fileId], and — once built — the unpacked
-//   SCORM launch URL under this same origin), never a third-party origin.
-//   'self' is the correct, narrowest carve-out: it lets this app frame its
-//   own content for those players while still refusing to let ANY other
-//   site frame the DRR app itself (clickjacking defence), which is exactly
-//   what X-Frame-Options: SAMEORIGIN below also enforces as a legacy-browser
-//   fallback for the same rule.
-// - connect-src 'self' covers this app's own fetch() calls to its own API
-//   routes; no external API is called from the browser anywhere in this app.
-//
+// - frame-src/frame-ancestors: frame-ancestors stays 'self' only (clickjacking
+//   defence — nothing should ever frame this app). frame-src, img-src,
+//   media-src and connect-src ALSO need the S3-compatible storage origin
+//   below — CORRECTING an earlier assumption here that FR-6.6's PDF/image/
+//   video/audio routes (app/api/items/[id]/stream, .../download,
+//   app/api/gallery/[id]/files/[fileId]) stay same-origin: they 302-redirect
+//   to a short-lived presigned URL on the OBJECT STORE's own origin
+//   (lib/storage.ts), and the browser's <img>/<video>/<audio>/<iframe>
+//   re-checks CSP against that redirect target too, under the SAME directive
+//   as the original request. Direct browser uploads (FR-3.12, a presigned
+//   PUT from app/(member)/submit/page.tsx straight to storage, never
+//   through this app's own server) hit the identical rule under connect-src.
+//   Without the storage origin here, every one of those silently fails —
+//   this was a real bug, not a hypothetical: see docs/implementation-status.md.
+const storageOrigin = (() => {
+  try {
+    return process.env.S3_ENDPOINT ? new URL(process.env.S3_ENDPOINT).origin : null;
+  } catch {
+    return null;
+  }
+})();
+
 // Dev-mode carve-out: Next.js's own dev tooling (Fast Refresh/HMR) evals
 // code and injects inline bootstrap scripts into the page, which a
 // no-'unsafe-eval'/no-'unsafe-inline' script-src blocks outright — the app
@@ -43,11 +51,11 @@ const CSP_DIRECTIVES = [
   "default-src 'self'",
   isDev ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'" : "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  `img-src 'self' data:${storageOrigin ? ` ${storageOrigin}` : ''}`,
   "font-src 'self'",
-  "media-src 'self'",
-  "connect-src 'self'",
-  "frame-src 'self'",
+  `media-src 'self'${storageOrigin ? ` ${storageOrigin}` : ''}`,
+  `connect-src 'self'${storageOrigin ? ` ${storageOrigin}` : ''}`,
+  `frame-src 'self'${storageOrigin ? ` ${storageOrigin}` : ''}`,
   "frame-ancestors 'self'",
   "object-src 'none'",
   "base-uri 'self'",
