@@ -1,15 +1,23 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import { TurnstileWidget } from '@/components/TurnstileWidget';
 
 // FR-1.1/1.2: Discom official email, desired User ID, complexity-checked
-// password, CAPTCHA token. The real CAPTCHA widget is wired in a later
-// phase; captchaToken is left blank here, which lib/captcha.ts treats as a
-// dev no-op whenever CAPTCHA_SECRET_KEY is unset (see docs/implementation-status.md).
+// password, CAPTCHA token (TurnstileWidget renders nothing, and
+// captchaToken stays empty, when NEXT_PUBLIC_CAPTCHA_SITE_KEY is unset —
+// lib/captcha.ts's server-side dev no-op mirrors this for local dev).
 export default function RegisterPage() {
-  const [form, setForm] = useState({ organisationEmail: '', organisationName: '', userId: '', password: '' });
+  const [form, setForm] = useState({
+    organisationEmail: '',
+    organisationName: '',
+    userId: '',
+    password: '',
+    captchaToken: '',
+  });
   const [status, setStatus] = useState<'idle' | 'submitting' | 'done' | 'error'>('idle');
   const [message, setMessage] = useState<string | null>(null);
+  const captchaRequired = !!process.env.NEXT_PUBLIC_CAPTCHA_SITE_KEY;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -80,6 +88,7 @@ export default function RegisterPage() {
           onChange={(e) => setForm({ ...form, password: e.target.value })}
         />
       </label>
+      <TurnstileWidget onVerify={(token) => setForm((f) => ({ ...f, captchaToken: token }))} />
       {message && status === 'error' && (
         <p role="alert" className="text-sm text-red-700">
           {message}
@@ -87,7 +96,7 @@ export default function RegisterPage() {
       )}
       <button
         type="submit"
-        disabled={status === 'submitting'}
+        disabled={status === 'submitting' || (captchaRequired && !form.captchaToken)}
         className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
       >
         {status === 'submitting' ? 'Submitting…' : 'Submit registration'}

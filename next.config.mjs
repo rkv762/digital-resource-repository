@@ -37,6 +37,15 @@ const storageOrigin = (() => {
   }
 })();
 
+// FR-1.2: Cloudflare Turnstile's widget (components/TurnstileWidget.tsx)
+// loads a script from, and renders its challenge inside an iframe served
+// by, challenges.cloudflare.com — the one deliberate exception to this
+// file's "no third-party origins" rule above, and only added when the
+// widget is actually configured (NEXT_PUBLIC_CAPTCHA_SITE_KEY set), so a
+// deployment that doesn't use Turnstile keeps the stricter default policy.
+const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
+const captchaEnabled = !!process.env.NEXT_PUBLIC_CAPTCHA_SITE_KEY;
+
 // Dev-mode carve-out: Next.js's own dev tooling (Fast Refresh/HMR) evals
 // code and injects inline bootstrap scripts into the page, which a
 // no-'unsafe-eval'/no-'unsafe-inline' script-src blocks outright — the app
@@ -49,13 +58,15 @@ const isDev = process.env.NODE_ENV !== 'production';
 
 const CSP_DIRECTIVES = [
   "default-src 'self'",
-  isDev ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'" : "script-src 'self'",
+  isDev
+    ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'"
+    : `script-src 'self'${captchaEnabled ? ` ${TURNSTILE_ORIGIN}` : ''}`,
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data:${storageOrigin ? ` ${storageOrigin}` : ''}`,
   "font-src 'self'",
   `media-src 'self'${storageOrigin ? ` ${storageOrigin}` : ''}`,
-  `connect-src 'self'${storageOrigin ? ` ${storageOrigin}` : ''}`,
-  `frame-src 'self'${storageOrigin ? ` ${storageOrigin}` : ''}`,
+  `connect-src 'self'${storageOrigin ? ` ${storageOrigin}` : ''}${captchaEnabled ? ` ${TURNSTILE_ORIGIN}` : ''}`,
+  `frame-src 'self'${storageOrigin ? ` ${storageOrigin}` : ''}${captchaEnabled ? ` ${TURNSTILE_ORIGIN}` : ''}`,
   "frame-ancestors 'self'",
   "object-src 'none'",
   "base-uri 'self'",
