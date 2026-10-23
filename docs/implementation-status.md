@@ -145,3 +145,248 @@ requests to `/login` as expected) but not against a real database, since
 none is running in this sandbox. Exercising them against the
 `docker-compose.yml` Postgres/Redis/MinIO/MailHog stack is the natural next
 step before this phase is considered deployment-ready.
+
+## Phase 2 — FR-3 (Taxonomy & Metadata), FR-4 (Submission & Governance Workflow), FR-10 (Lifecycle & Scheduled Review)
+
+### Real and tested (pure logic, 39 new Vitest tests, no live DB needed)
+
+- **`lib/visibility.ts`** (FR-3.3) — single chokepoint for redacting
+  `functionalGroup` (Member/privileged only, never anonymous) and the
+  admin-only fields (`accessTier`, `jurisdictionOrDiscom`, owner/reviewer/
+  approver assignment, next-review date/countersignature) from any
+  `ContentItem` before it's serialised to a given viewer. Every route in
+  this phase that returns a `ContentItem` calls `redactForViewer`; any
+  later-phase view (public search, member-facing lists, FR-6/FR-13) must
+  call it too rather than re-deciding field visibility ad hoc.
+- **`lib/workflow.ts`** (FR-4.2/4.3/4.4/FR-10.3) — the full state-transition
+  graph (`DRAFT -> SUBMITTED -> UNDER_REVIEW -> PENDING_APPROVAL ->
+  APPROVED/PUBLISHED`, the `PENDING_APPROVAL <-> UNDER_REVIEW` return loop,
+  `PUBLISHED -> UNDER_REVIEW` for FR-10.3 route-for-update, `PUBLISHED ->
+  RETIRED`), each transition tagged with which `WorkflowActor` may perform
+  it. `transition()` is the only sanctioned way an API route changes
+  `ContentItem.state`; it throws `InvalidTransitionError` /
+  `UnauthorizedTransitionError` rather than letting an illegal jump reach
+  the database.
+- **`lib/edit-classifier.ts`** (FR-4.9) — minor (title/summary/functional
+  group/tags/external URL) vs. substantive (module, subcategory, access
+  tier, file replacement) edit classification. Fails safe: an unrecognised
+  field is always treated as substantive, so a later-added field can never
+  silently bypass approval just because this classifier wasn't updated for
+  it.
+- **`lib/review-schedule.ts`** (FR-4.7, FR-10.1-10.4) — the countersignature
+  gate (`proposeNextReviewDate` is Admin-only and always clears any prior
+  countersignature; `countersignNextReviewDate` is Approver-only),
+  `isDueForReview` (FR-10.2's predicate: published, countersigned date in
+  the past), and `applyReassessmentOutcome` for FR-10.3's two outcomes.
+- **`lib/file-validation.ts`** (FR-3.5, FR-3.8, FR-3.11, FR-3.12) —
+  format/size limits per `FileFormatGroup` (25MB documents / 20MB images /
+  1GB media, Admin-overridable), the SCORM-.zip-only-in-Training-Material-
+  or-Tech-Gallery rule, the chunked-upload threshold (100MB), and an
+  extension/mime-type consistency check (FR-3.11's "validate file type
+  against extension before it reaches the Admin queue").
+
+### Real, wired, but needs live infrastructure to verify end-to-end
+
+- **FR-3.11 malware scanning** — `lib/malware-scan.ts` is a real `clamscan`
+  integration against `CLAMAV_HOST`/`CLAMAV_PORT`, called from
+  `app/api/content/upload/complete/route.ts` right after an upload
+  finishes. SCORM `.zip` packages rely on ClamAV's own archive scanning
+  (its `ScanArchive` directive) rather than this app unzipping them itself.
+  On any scanner/connection failure it fails closed — `scanStatus` becomes
+  `QUARANTINED`, never silently `CLEAN` — and logs loudly. **Not exercised
+  against a live ClamAV daemon in this sandbox** (none is running here);
+  `docker-compose.yml` already has a `clamav` service for this.
+  `app/api/webhooks/scan-callback/route.ts` is the alternate async path for
+  a scanner that reports back out-of-band, authenticated by a shared
+  `SCAN_CALLBACK_SECRET` header rather than a user session (deliberately
+  outside the `/api/content` role guard, since its caller isn't a logged-in
+  user).
+- **FR-3.12 resumable chunked upload** — `lib/storage.ts` is real
+  `@aws-sdk/client-s3` code: presigned single-PUT for small files,
+  presigned multipart (8MB parts, all part URLs returned up front for
+  simplicity — a stricter resumable implementation would presign the next
+  part lazily as each one completes, which is the natural follow-up) for
+  files over the 100MB threshold, via `app/api/content/upload/presign` and
+  `.../upload/complete`. **Not exercised against a live MinIO/S3 bucket in
+  this sandbox**; `docker-compose.yml` already has a `minio` service.
+  Over-limit files are rejected by `validateFile` before any presigned URL
+  is even issued.
+- **FR-3.8 weekly broken-link check** — `worker/jobs/link-check.ts` defines
+  a real BullMQ queue + repeatable job (`0 3 * * 1`, every Monday) and
+  `worker/index.ts` (new — `package.json` already referenced `npm run
+  worker` but the file didn't exist yet) registers it and starts the
+  worker process. It checks every `PUBLISHED` External Link item with a
+  HEAD-then-GET fallback, flips `externalLinkBroken`, and notifies every
+  Admin via an in-portal `Notification` row when links are found broken.
+  **Not exercised against a live Redis in this sandbox.**
+
+### FR-3.10 tradeoff: Functional Group stays a fixed enum
+
+The task asked for Admin "to add/rename/retire ... Functional Group values
+without redeploy." `FunctionalGroup` is a Prisma **enum** in the schema the
+task said to extend only additively, and changing an enum's members needs a
+migration regardless of any application code — there is no way to add a
+genuinely new enum value without a redeploy. What *is* built, fully, without
+a redeploy:
+
+- **Subcategory** (a real table, not an enum) gets full CRUD: Admin can add,
+  rename, and retire (soft-delete via `isActive`, preserving history on
+  existing `ContentItem`s) subcategories per module —
+  `app/admin/subcategories/page.tsx` + `app/api/admin/subcategories/**`.
+- **Functional Group "offered values"** — a `SystemConfig` key
+  (`content.offeredFunctionalGroups`) listing which of the six fixed enum
+  values are currently offered on the submission form, settable by Admin
+  via the same page / `app/api/admin/functional-groups`. This is the
+  closest equivalent to "retire a Functional Group" the fixed-enum
+  constraint allows without a schema migration.
+- **File size limits** (`SystemConfig['content.fileLimits']`) are also
+  Admin-configurable from the same page, per FR-3.5's explicit
+  configurability requirement.
+
+### FR-4 governance workflow — what's built
+
+- `app/api/content/route.ts` (POST): Member creates a `DRAFT` with every
+  FR-3.2/3.4/3.6/3.8/3.9 field (FR-4.1).
+- `app/api/content/[id]/submit/route.ts`: Member submits (blocked without
+  the FR-3.9 rights declaration); every submission lands in `SUBMITTED`,
+  i.e. routes first to Admin regardless of source (FR-4.2).
+- `app/api/content/[id]/admin-action` (`?action=forward|return`): Admin's
+  full edit (attribution-guarded via the existing `lib/attribution.ts`)
+  before forwarding to a Reviewer — `lib/content-workflow-service.ts#
+  assignReviewer` applies the FR-2.9 recusal rule via the existing
+  `lib/recusal.ts` and writes the recusal `WorkflowEvent` — or returning to
+  the submitter (FR-4.2, FR-2.9).
+- `app/api/content/[id]/reviewer-action`: Reviewer (or Admin, equivalent
+  rights per FR-2.4) forwards to an Approver or returns with written
+  suggestions; refuses to forward an item whose FR-3.9 declaration is
+  missing (FR-4.3).
+- `app/api/content/[id]/approver-action`: Approver confirms+publishes
+  (optionally setting `aidaEndorsed`), rejects, or returns to Reviewer,
+  closing the loop back to FR-4.3 (FR-4.4). Publish sets `publishedAt` and
+  `datePosted` (once) without touching `sourceOrganisationName`,
+  `yearOfOriginalPublication` or `downloadCount` — FR-4.5's standard
+  attribution is whatever was captured at submission, carried through
+  unchanged (FR-4.5).
+- Every transition above goes through `lib/content-workflow-service.ts#
+  applyTransition`, which always writes a timestamped `WorkflowEvent` with
+  the acting user's id in the same DB transaction as the state change
+  (FR-4.6). Minor/substantive edits outside a state transition are logged
+  via the existing `recordAuditEvent` (FR-12.1's audit trail; FR-4.6 is
+  specifically the `WorkflowEvent` trail).
+- `app/api/content/[id]/review-date` (POST propose / PATCH countersign) and
+  `app/api/content/[id]/reassess` implement FR-4.7/FR-10.1: Admin's
+  proposed date is never in effect until the Approver's `PATCH`
+  countersigns it.
+- `app/api/content/[id]/edit` is the FR-4.9 entry point: `classifyEdit`
+  decides whether the patch applies directly (audit-logged) or, for a
+  substantive patch against a `PUBLISHED` item, is applied while the item
+  is simultaneously transitioned back to `UNDER_REVIEW` — i.e. routed
+  through the same FR-4.3/4.4 loop as a new submission, never slipped past
+  it.
+- `lib/notify.ts` + the existing `Notification` model: Admin/Reviewer/
+  Approver actions call `notifyInPortal` on return/approve/reject (FR-4.8).
+  Email is out of scope for this phase's notify calls (FR-4.8 only
+  requires "minimum" in-portal); `lib/mail.ts` from Phase 1 is there if a
+  later phase wants to add an email channel too.
+
+One simplification worth flagging: Reviewer/Approver assignment picks "the
+first active Reviewer/Approver account" rather than a real assignment
+pool/round-robin, since the schema has no routing-pool concept and the SRS
+doesn't specify one beyond the FR-2.9 recusal rule (which *is* fully
+applied). A multi-Reviewer/Approver org would need a real assignment policy
+added on top of `lib/content-workflow-service.ts`.
+
+### FR-10 lifecycle — what's built
+
+- `app/api/content/review-schedule` (GET) + `app/admin/review-schedule/
+  page.tsx`: the FR-10.2 Due-for-Review view, built as the query-driven
+  mechanism the task said to treat as primary (always correct, no scheduler
+  dependency) — every `PUBLISHED` item with a `nextReviewDate`, flagged
+  `due` via `lib/review-schedule.ts#isDueForReview`. No BullMQ job sits on
+  top of this in this phase since the task said the query-driven view alone
+  is acceptable.
+- `app/api/content/[id]/reassess` + the same page: FR-10.3's two outcomes,
+  "retain as current" (proposes a fresh date, uncountersigned until the
+  Approver signs it — reuses the FR-4.7 mechanism exactly) and "route for
+  update" (transitions `PUBLISHED -> UNDER_REVIEW` via `lib/workflow.ts`,
+  re-entering FR-4).
+- FR-10.4: `lib/review-schedule.ts#setRetiredFlag` only toggles
+  `state: 'RETIRED'`/`retiredAt`; there is no dedicated UI button for it in
+  this phase (it's reachable via the generic workflow machinery, e.g. a
+  future admin action calling `applyTransition(..., to: 'RETIRED')`), since
+  the SRS (Section 7) explicitly puts the archival *workflow* itself out of
+  scope — only the flag needed to exist.
+
+### UI pages built
+
+`app/(member)/submit/page.tsx`, `app/admin/queue/page.tsx`,
+`app/reviewer/queue/page.tsx`, `app/approver/queue/page.tsx`,
+`app/admin/review-schedule/page.tsx`, `app/admin/subcategories/page.tsx`.
+All are functional against the API routes above (fetch + plain React
+state, consistent with Phase 1's pages), not static mockups. They have not
+been visually polished or tested against a live Postgres — the honest
+status is "wired correctly, smoke-testable once a DB is up," the same
+caveat Phase 1 recorded for its own admin pages.
+
+### Route guarding
+
+Extended (not duplicated) the existing `lib/rbac.ts#ROUTE_ROLE_GUARDS` and
+`middleware.ts` matcher with two new prefixes: `/submit` (MEMBER only,
+FR-4.1) and `/api/content` (any authenticated login type — each route
+handler narrows further by action/ownership, since a single prefix can't
+express "Member owns this draft" or "this Reviewer is the one assigned").
+`/api/content/upload/scan-callback` was deliberately placed outside
+`/api/content` as `/api/webhooks/scan-callback`, since its caller is
+scanning infrastructure authenticated by a shared secret, not a logged-in
+user — putting it under the content guard would have made it
+unreachable by its actual caller.
+
+### Pre-existing bug fixed (not auth logic, a build-breaking omission)
+
+`app/api/admin/registrations/route.ts`'s `GET` handler (Phase 1) had no
+`export const dynamic = 'force-dynamic'`, so `next build` tried to
+statically prerender it at build time with no `DATABASE_URL` available and
+failed outright — this would have blocked every production build, not just
+this phase's new routes. Fixed with the one-line Next.js convention; the
+same line was added to every new GET route in this phase that reads
+Prisma/request state (`/api/content`, `/api/content/queue`,
+`/api/content/review-schedule`, `/api/admin/subcategories`,
+`/api/admin/functional-groups`, `/api/admin/file-limits`). Verified
+`npx next build` now completes with zero errors.
+
+### Explicitly stubbed / deferred (next engineer, please read)
+
+- **No live ClamAV/MinIO/Redis in this sandbox** — FR-3.11, FR-3.12 and
+  FR-3.8's worker are real integration code, verified by `tsc --noEmit` and
+  `next build`, but not exercised end-to-end. Bring up
+  `docker-compose.yml` and smoke-test an actual upload → scan → publish
+  round trip before calling this deployment-ready.
+- **No seeded Member/Admin/Reviewer/Approver fixtures** for manually
+  exercising the FR-4 workflow locally — same chicken-and-egg note as
+  Phase 1's missing `prisma/seed.ts`.
+- **Reviewer/Approver assignment is "first active account," not a real
+  pool** (see above) — fine for a single-Reviewer/Approver deployment,
+  needs a real policy for a multi-person ITPED team.
+- **FR-9's full AIDA Endorsed UI/criteria workflow** is out of scope per
+  the task brief — only the boolean fields on `ContentItem` are wired
+  through the Approver's publish action.
+- **FR-10.4's retirement UI button** doesn't exist yet (see above); the
+  underlying flag and transition do.
+- **FR-6/FR-13 public-facing rendering** (search, module pages, download
+  gating by `AccessTier`) is out of scope for this phase; `lib/visibility.ts`
+  and `canAccessRestrictedItem` are the ready-to-import building blocks for
+  it, the same pattern as Phase 1 leaving `lib/attribution.ts`/
+  `lib/recusal.ts` ready for this phase.
+
+### Tests
+
+`npm run test`: **79/79 passing** (the original 40 plus 39 new —
+`tests/visibility.test.ts`, `tests/workflow.test.ts`,
+`tests/edit-classifier.test.ts`, `tests/review-schedule.test.ts`,
+`tests/file-validation.test.ts`). `npx tsc --noEmit` is clean. `npx next
+build` completes with zero errors (previously failed on the pre-existing
+bug above). API routes are not unit-tested for the same reason as Phase 1
+(they need a live Postgres to be meaningful); the pure logic they all sit
+on top of (`lib/workflow.ts`, `lib/edit-classifier.ts`,
+`lib/review-schedule.ts`, `lib/visibility.ts`, `lib/file-validation.ts`) is
+fully unit-tested instead, matching this phase's brief.

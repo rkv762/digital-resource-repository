@@ -1,0 +1,111 @@
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+  UploadPartCommand,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { randomUUID } from 'crypto';
+
+// FR-3.12: resumable chunked (multipart) upload for files over the 100MB
+// threshold, against the S3-compatible object store (MinIO locally, an
+// India-region bucket in prod per SRS 5.3). Real SDK calls — not exercised
+// end-to-end here since no MinIO is running in this sandbox; see
+// docs/implementation-status.md.
+
+function s3Client() {
+  return new S3Client({
+    region: process.env.S3_REGION || 'us-east-1',
+    endpoint: process.env.S3_ENDPOINT,
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true',
+    credentials: {
+      accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
+    },
+  });
+}
+
+function bucket() {
+  const b = process.env.S3_BUCKET;
+  if (!b) throw new Error('S3_BUCKET is not configured.');
+  return b;
+}
+
+export function buildStorageKey(contentItemId: string, originalName: string): string {
+  return `content/${contentItemId}/${randomUUID()}-${originalName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+}
+
+/** Small (<100MB) files: a single presigned PUT URL. */
+export async function presignSingleUpload(storageKey: string, contentType: string) {
+  const client = s3Client();
+  const command = new PutObjectCommand({ Bucket: bucket(), Key: storageKey, ContentType: contentType });
+  const url = await getSignedUrl(client, command, { expiresIn: 900 });
+  return { url, method: 'PUT' as const };
+}
+
+/** FR-3.12: begin a resumable multipart upload for a large file. */
+export async function createMultipartUpload(storageKey: string, contentType: string) {
+  const client = s3Client();
+  const result = await client.send(
+    new CreateMultipartUploadCommand({ Bucket: bucket(), Key: storageKey, ContentType: contentType }),
+  );
+  return { uploadId: result.UploadId! };
+}
+
+const PART_SIZE_BYTES = 8 * 1024 * 1024; // 8MB parts
+
+export function planParts(totalBytes: number): Array<{ partNumber: number; start: number; end: number }> {
+  const parts = [];
+  let partNumber = 1;
+  for (let start = 0; start < totalBytes; start += PART_SIZE_BYTES) {
+    const end = Math.min(start + PART_SIZE_BYTES, totalBytes);
+    parts.push({ partNumber, start, end });
+    partNumber += 1;
+  }
+  return parts;
+}
+
+/** Presigned URL the browser PUTs one part to directly — this is what makes the upload resumable. */
+export async function presignUploadPart(storageKey: string, uploadId: string, partNumber: number) {
+  const client = s3Client();
+  const command = new UploadPartCommand({
+    Bucket: bucket(),
+    Key: storageKey,
+    UploadId: uploadId,
+    PartNumber: partNumber,
+  });
+  const url = await getSignedUrl(client, command, { expiresIn: 900 });
+  return { url };
+}
+
+export async function completeMultipartUpload(
+  storageKey: string,
+  uploadId: string,
+  parts: Array<{ ETag: string; PartNumber: number }>,
+) {
+  const client = s3Client();
+  await client.send(
+    new CompleteMultipartUploadCommand({
+      Bucket: bucket(),
+      Key: storageKey,
+      UploadId: uploadId,
+      MultipartUpload: { Parts: parts },
+    }),
+  );
+}
+
+export async function abortMultipartUpload(storageKey: string, uploadId: string) {
+  const client = s3Client();
+  await client.send(new AbortMultipartUploadCommand({ Bucket: bucket(), Key: storageKey, UploadId: uploadId }));
+}
+
+/** Downloads an uploaded object so it can be handed to the malware scanner (FR-3.11). */
+export async function getObjectBuffer(storageKey: string): Promise<Buffer> {
+  const client = s3Client();
+  const result = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: storageKey }));
+  const byteArray = await result.Body!.transformToByteArray();
+  return Buffer.from(byteArray);
+}

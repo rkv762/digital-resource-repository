@@ -39,6 +39,7 @@
   "devDependencies": {
     "@playwright/test": "^1.47.2",
     "@types/bcryptjs": "^2.4.6",
+    "@types/clamscan": "^2.4.1",
     "@types/node": "^22.7.4",
     "@types/nodemailer": "^6.4.16",
     "@types/react": "^18.3.11",

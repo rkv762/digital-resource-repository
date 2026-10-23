@@ -58,3 +58,122 @@ export const createPrivilegedAccountSchema = z.object({
   email: z.string().email().max(255),
   isAlternateFor: z.string().trim().max(64).optional(),
 });
+
+// ---------------------------------------------------------------------------
+// FR-3 / FR-4 / FR-10: content taxonomy, submission and workflow
+// ---------------------------------------------------------------------------
+
+const moduleKeySchema = z.enum([
+  'RESEARCH_STUDY_REPORTS',
+  'BEST_PRACTICES',
+  'CASE_STUDIES',
+  'TRAINING_MATERIAL',
+  'EXPERTS',
+  'GO_TO_DISCOM_PARTNER',
+  'TECH_GALLERY',
+]);
+
+const functionalGroupSchema = z.enum([
+  'ASSET_OPERATIONS',
+  'NETWORK_OPERATIONS',
+  'SYSTEM_OPERATIONS',
+  'BUSINESS_OPERATIONS',
+  'CUSTOMER_EXPERIENCE',
+  'CYBERSECURITY',
+]);
+
+// FR-3.1/3.2/3.4/3.6/3.8/3.9: the submission form's required classification
+// and attribution fields. Access Tier and jurisdiction are captured here
+// (admin-only visibility is enforced at render time by lib/visibility.ts,
+// never at capture time).
+export const contentDraftSchema = z
+  .object({
+    module: moduleKeySchema,
+    subcategoryId: z.string().min(1).optional(),
+    title: z.string().trim().min(3).max(300),
+    summary: z.string().trim().min(10).max(1000), // 2-4 lines, FR-3.4
+    functionalGroup: functionalGroupSchema.optional(),
+    accessTier: z.enum(['PUBLIC', 'RESTRICTED']),
+    jurisdictionOrDiscom: z.string().trim().max(255).optional(),
+    sourceOrganisationName: z.string().trim().min(2).max(255), // FR-3.6
+    yearOfOriginalPublication: z.number().int().min(1900).max(new Date().getFullYear()),
+    isExternalLink: z.boolean().default(false),
+    externalUrl: z.string().url().max(2048).optional(),
+    rightsDeclaration: z.literal(true, {
+      errorMap: () => ({ message: 'You must confirm the right-to-share / public-domain declaration (FR-3.9).' }),
+    }),
+  })
+  .refine((v) => !v.isExternalLink || !!v.externalUrl, {
+    message: 'External Link items require a URL (FR-3.8).',
+    path: ['externalUrl'],
+  });
+
+export const contentMinorEditSchema = z.object({
+  title: z.string().trim().min(3).max(300).optional(),
+  summary: z.string().trim().min(10).max(1000).optional(),
+  functionalGroup: functionalGroupSchema.optional(),
+  externalUrl: z.string().url().max(2048).optional(),
+  comment: z.string().trim().max(2000).optional(),
+});
+
+export const contentSubstantiveEditSchema = z.object({
+  module: moduleKeySchema.optional(),
+  subcategoryId: z.string().min(1).optional(),
+  accessTier: z.enum(['PUBLIC', 'RESTRICTED']).optional(),
+  fileReplaced: z.boolean().optional(),
+  comment: z.string().trim().max(2000).optional(),
+});
+
+export const adminForwardSchema = z.object({
+  edit: contentMinorEditSchema.optional(),
+  comment: z.string().trim().max(2000).optional(),
+});
+
+export const reviewerDecisionSchema = z.object({
+  decision: z.enum(['FORWARD', 'RETURN']),
+  edit: contentMinorEditSchema.optional(),
+  comment: z.string().trim().max(2000).optional(),
+});
+
+export const approverDecisionSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT', 'RETURN']),
+  aidaEndorsed: z.boolean().optional(),
+  comment: z.string().trim().max(2000).optional(),
+});
+
+export const reviewDateProposeSchema = z.object({
+  nextReviewDate: z.string().datetime(),
+});
+
+export const reassessSchema = z.object({
+  outcome: z.enum(['RETAIN_AS_CURRENT', 'ROUTE_FOR_UPDATE']),
+  newNextReviewDate: z.string().datetime().optional(),
+  comment: z.string().trim().max(2000).optional(),
+});
+
+export const subcategoryCreateSchema = z.object({
+  module: moduleKeySchema,
+  name: z.string().trim().min(2).max(150),
+});
+
+export const subcategoryUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(150).optional(),
+  isActive: z.boolean().optional(),
+});
+
+export const offeredFunctionalGroupsSchema = z.object({
+  groups: z.array(functionalGroupSchema).min(1),
+});
+
+export const fileLimitsSchema = z.object({
+  DOCUMENT: z.number().int().positive().optional(),
+  IMAGE: z.number().int().positive().optional(),
+  MEDIA: z.number().int().positive().optional(),
+});
+
+export const uploadPresignSchema = z.object({
+  contentItemId: z.string().min(1),
+  filename: z.string().trim().min(1).max(255),
+  sizeBytes: z.number().int().positive(),
+  mimeType: z.string().trim().min(1).max(255),
+});

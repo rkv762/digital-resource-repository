@@ -66,6 +66,12 @@ export const ROUTE_ROLE_GUARDS: Array<{ prefix: string; allowed: LoginType[] }> 
   { prefix: '/admin', allowed: ['ADMIN'] },
   { prefix: '/reviewer', allowed: ['REVIEWER', 'ADMIN'] },
   { prefix: '/approver', allowed: ['APPROVER'] },
+  // FR-4.1: only a Member submits new content directly.
+  { prefix: '/submit', allowed: ['MEMBER'] },
+  // FR-3/FR-4/FR-10 content API: every login type has some legitimate action
+  // here (Member submits/views own items, Admin/Reviewer/Approver drive the
+  // workflow); each route handler narrows further by action.
+  { prefix: '/api/content', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
 ];
 
 export function roleGuardForPath(pathname: string) {

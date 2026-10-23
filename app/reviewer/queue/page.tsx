@@ -1,0 +1,78 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+interface QueueItem {
+  id: string;
+  module: string;
+  title: string;
+  summary: string | null;
+  sourceOrganisationName: string;
+  rightsDeclaration: boolean;
+  state: string;
+}
+
+// FR-4.3: Reviewer queue (UNDER_REVIEW items assigned to this Reviewer).
+// The FR-3.9 rights declaration is shown prominently before any forward.
+export default function ReviewerQueuePage() {
+  const [items, setItems] = useState<QueueItem[]>([]);
+  const [comments, setComments] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function refresh() {
+    const res = await fetch('/api/content/queue');
+    if (res.ok) setItems((await res.json()).items);
+  }
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  async function act(id: string, decision: 'FORWARD' | 'RETURN') {
+    setMessage(null);
+    const res = await fetch(`/api/content/${id}/reviewer-action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision, comment: comments[id] }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) setMessage(data.message ?? data.error ?? 'Action failed.');
+    refresh();
+  }
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-bold">Reviewer queue</h1>
+      {message && <p className="text-sm text-red-700">{message}</p>}
+      {items.length === 0 && <p className="text-slate-600">Nothing assigned to you for review.</p>}
+      <ul className="space-y-4">
+        {items.map((item) => (
+          <li key={item.id} className="rounded border border-slate-200 p-4">
+            <h2 className="font-semibold">{item.title}</h2>
+            <p className="text-sm text-slate-600">{item.summary}</p>
+            <p className="text-xs text-slate-500">Source: {item.sourceOrganisationName}</p>
+            <p
+              className={`text-xs font-medium ${item.rightsDeclaration ? 'text-green-700' : 'text-red-700'}`}
+            >
+              Rights declaration (FR-3.9): {item.rightsDeclaration ? 'Confirmed by submitter' : 'NOT confirmed — do not forward'}
+            </p>
+            <textarea
+              placeholder="Written suggestions (shown on return)"
+              className="mt-2 w-full rounded border border-slate-300 px-2 py-1 text-sm"
+              value={comments[item.id] ?? ''}
+              onChange={(e) => setComments({ ...comments, [item.id]: e.target.value })}
+            />
+            <div className="mt-2 flex gap-2">
+              <button onClick={() => act(item.id, 'FORWARD')} className="rounded bg-slate-900 px-3 py-1 text-sm text-white">
+                Forward to Approver
+              </button>
+              <button onClick={() => act(item.id, 'RETURN')} className="rounded border border-slate-300 px-3 py-1 text-sm">
+                Return with suggestions
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
