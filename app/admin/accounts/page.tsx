@@ -91,7 +91,7 @@ export default function AdminAccountsPage() {
             onChange={(e) => setForm({ ...form, isAlternateFor: e.target.value })}
           />
         )}
-        {message && <p className="text-sm text-red-600">{message}</p>}
+        {message && <p className="text-sm text-red-700">{message}</p>}
         <button className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white">Create</button>
       </form>
 

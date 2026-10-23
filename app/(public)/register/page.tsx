@@ -80,7 +80,11 @@ export default function RegisterPage() {
           onChange={(e) => setForm({ ...form, password: e.target.value })}
         />
       </label>
-      {message && status === 'error' && <p className="text-sm text-red-600">{message}</p>}
+      {message && status === 'error' && (
+        <p role="alert" className="text-sm text-red-700">
+          {message}
+        </p>
+      )}
       <button
         type="submit"
         disabled={status === 'submitting'}

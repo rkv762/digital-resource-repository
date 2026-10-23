@@ -141,8 +141,8 @@ export default function SubmitContentPage() {
       <h1 className="text-xl font-bold">Submit content</h1>
       <form onSubmit={onSubmit} className="space-y-4 rounded border border-slate-200 p-4">
         <div>
-          <label className="block text-sm font-medium">Category (module)</label>
-          <select className="w-full rounded border border-slate-300 px-3 py-2" value={form.module} onChange={(e) => update('module', e.target.value)}>
+          <label className="block text-sm font-medium" htmlFor="submit-module">Category (module)</label>
+          <select id="submit-module" className="w-full rounded border border-slate-300 px-3 py-2" value={form.module} onChange={(e) => update('module', e.target.value)}>
             {MODULES.map((m) => (
               <option key={m} value={m}>{m.replaceAll('_', ' ')}</option>
             ))}
@@ -150,8 +150,8 @@ export default function SubmitContentPage() {
         </div>
 
         <div>
-          <label className="block text-sm font-medium">Functional Group</label>
-          <select className="w-full rounded border border-slate-300 px-3 py-2" value={form.functionalGroup} onChange={(e) => update('functionalGroup', e.target.value)}>
+          <label className="block text-sm font-medium" htmlFor="submit-functional-group">Functional Group</label>
+          <select id="submit-functional-group" className="w-full rounded border border-slate-300 px-3 py-2" value={form.functionalGroup} onChange={(e) => update('functionalGroup', e.target.value)}>
             <option value="">Select…</option>
             {FUNCTIONAL_GROUPS.map((g) => (
               <option key={g} value={g}>{g.replaceAll('_', ' ')}</option>
@@ -161,35 +161,38 @@ export default function SubmitContentPage() {
         </div>
 
         <div>
-          <label className="block text-sm font-medium">Title</label>
-          <input required className="w-full rounded border border-slate-300 px-3 py-2" value={form.title} onChange={(e) => update('title', e.target.value)} />
+          <label className="block text-sm font-medium" htmlFor="submit-title">Title</label>
+          <input id="submit-title" required className="w-full rounded border border-slate-300 px-3 py-2" value={form.title} onChange={(e) => update('title', e.target.value)} />
         </div>
 
         <div>
-          <label className="block text-sm font-medium">Brief summary (2-4 lines)</label>
-          <textarea required rows={4} className="w-full rounded border border-slate-300 px-3 py-2" value={form.summary} onChange={(e) => update('summary', e.target.value)} />
+          <label className="block text-sm font-medium" htmlFor="submit-summary">Brief summary (2-4 lines)</label>
+          <textarea id="submit-summary" required rows={4} className="w-full rounded border border-slate-300 px-3 py-2" value={form.summary} onChange={(e) => update('summary', e.target.value)} />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm font-medium">Source organisation</label>
-            <input required className="w-full rounded border border-slate-300 px-3 py-2" value={form.sourceOrganisationName} onChange={(e) => update('sourceOrganisationName', e.target.value)} />
+            <label className="block text-sm font-medium" htmlFor="submit-source-org">Source organisation</label>
+            <input id="submit-source-org" required className="w-full rounded border border-slate-300 px-3 py-2" value={form.sourceOrganisationName} onChange={(e) => update('sourceOrganisationName', e.target.value)} />
           </div>
           <div>
-            <label className="block text-sm font-medium">Year of original publication</label>
-            <input required type="number" className="w-full rounded border border-slate-300 px-3 py-2" value={form.yearOfOriginalPublication} onChange={(e) => update('yearOfOriginalPublication', Number(e.target.value))} />
+            <label className="block text-sm font-medium" htmlFor="submit-year">Year of original publication</label>
+            <input id="submit-year" required type="number" className="w-full rounded border border-slate-300 px-3 py-2" value={form.yearOfOriginalPublication} onChange={(e) => update('yearOfOriginalPublication', Number(e.target.value))} />
           </div>
         </div>
 
         <fieldset className="rounded border border-slate-200 p-3">
           <legend className="text-sm font-medium">Access Tier (admin-only — never shown to end users)</legend>
-          <select className="w-full rounded border border-slate-300 px-3 py-2" value={form.accessTier} onChange={(e) => update('accessTier', e.target.value)}>
+          <label className="block text-sm font-medium" htmlFor="submit-access-tier">Access Tier</label>
+          <select id="submit-access-tier" className="w-full rounded border border-slate-300 px-3 py-2" value={form.accessTier} onChange={(e) => update('accessTier', e.target.value)}>
             <option value="PUBLIC">Public</option>
             <option value="RESTRICTED">Restricted</option>
           </select>
+          <label className="mt-2 block text-sm font-medium" htmlFor="submit-jurisdiction">Jurisdiction / Discom (admin-only)</label>
           <input
-            placeholder="Jurisdiction / Discom (admin-only)"
-            className="mt-2 w-full rounded border border-slate-300 px-3 py-2"
+            id="submit-jurisdiction"
+            placeholder="e.g. Maharashtra, or a specific Discom"
+            className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
             value={form.jurisdictionOrDiscom}
             onChange={(e) => update('jurisdictionOrDiscom', e.target.value)}
           />
@@ -201,19 +204,33 @@ export default function SubmitContentPage() {
             This is an External Link (URL) instead of an uploaded file
           </label>
           {form.isExternalLink ? (
-            <input
-              required
-              type="url"
-              placeholder="https://..."
-              className="mt-2 w-full rounded border border-slate-300 px-3 py-2"
-              value={form.externalUrl}
-              onChange={(e) => update('externalUrl', e.target.value)}
-            />
+            <>
+              <label className="sr-only" htmlFor="submit-external-url">External URL</label>
+              <input
+                id="submit-external-url"
+                required
+                type="url"
+                placeholder="https://..."
+                className="mt-2 w-full rounded border border-slate-300 px-3 py-2"
+                value={form.externalUrl}
+                onChange={(e) => update('externalUrl', e.target.value)}
+              />
+            </>
           ) : (
-            <input type="file" className="mt-2" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <>
+              <label className="sr-only" htmlFor="submit-file">File to upload</label>
+              <input id="submit-file" type="file" className="mt-2" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            </>
           )}
           {uploadProgress !== null && (
-            <div className="mt-2 h-2 w-full rounded bg-slate-200">
+            <div
+              className="mt-2 h-2 w-full rounded bg-slate-200"
+              role="progressbar"
+              aria-valuenow={uploadProgress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Upload progress"
+            >
               <div className="h-2 rounded bg-slate-700" style={{ width: `${uploadProgress}%` }} />
             </div>
           )}
@@ -226,7 +243,11 @@ export default function SubmitContentPage() {
         </label>
 
         <button type="submit" className="rounded bg-slate-900 px-4 py-2 text-white">Submit</button>
-        {message && <p className="text-sm text-slate-700">{message}</p>}
+        {message && (
+          <p role="status" aria-live="polite" className="text-sm text-slate-700">
+            {message}
+          </p>
+        )}
         {createdItemId && <p className="text-xs text-slate-500">Item ID: {createdItemId}</p>}
       </form>
     </div>

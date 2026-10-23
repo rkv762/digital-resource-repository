@@ -57,7 +57,11 @@ export default async function HomePage() {
           Demonstration Gallery for registered Discom Members.
         </p>
         <form action="/search" method="get" className="mx-auto mt-4 flex max-w-xl gap-2">
+          <label htmlFor="home-search" className="sr-only">
+            Search the repository
+          </label>
           <input
+            id="home-search"
             type="search"
             name="q"
             placeholder="Search the repository…"

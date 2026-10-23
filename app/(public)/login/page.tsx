@@ -72,13 +72,23 @@ export default function LoginPage() {
     return (
       <form onSubmit={submitMfa} className="max-w-sm space-y-4">
         <h1 className="text-xl font-bold">One-time code</h1>
-        <input
-          required
-          className="w-full rounded border border-slate-300 px-3 py-2"
-          value={mfa.code}
-          onChange={(e) => setMfa({ ...mfa, code: e.target.value })}
-        />
-        {message && <p className="text-sm text-slate-600">{message}</p>}
+        <label className="block text-sm font-medium" htmlFor="mfa-code">
+          One-time code (sent to your email)
+          <input
+            id="mfa-code"
+            required
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+            value={mfa.code}
+            onChange={(e) => setMfa({ ...mfa, code: e.target.value })}
+          />
+        </label>
+        {message && (
+          <p role="status" aria-live="polite" className="text-sm text-slate-600">
+            {message}
+          </p>
+        )}
         <button disabled={busy} className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white">
           Verify
         </button>
@@ -108,7 +118,11 @@ export default function LoginPage() {
           onChange={(e) => setForm({ ...form, password: e.target.value })}
         />
       </label>
-      {message && <p className="text-sm text-red-600">{message}</p>}
+      {message && (
+        <p role="alert" className="text-sm text-red-700">
+          {message}
+        </p>
+      )}
       <button disabled={busy} className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white">
         Sign in
       </button>

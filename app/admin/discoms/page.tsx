@@ -65,7 +65,7 @@ export default function AdminDiscomsPage() {
         />
         <button className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white">Add</button>
       </form>
-      {message && <p className="text-sm text-red-600">{message}</p>}
+      {message && <p className="text-sm text-red-700">{message}</p>}
       <table className="w-full text-left text-sm">
         <tbody>
           {discoms.map((d) => (
