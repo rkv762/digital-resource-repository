@@ -61,27 +61,25 @@ needed locally, which installs per-user with no admin rights.
 ### Option 2: Local machine with Docker
 
 ```bash
-# 1. Bring up Postgres, Redis, MinIO, ClamAV and MailHog
+# 1. Bring up Postgres, Redis, MinIO (auto-creates the drr-content bucket),
+#    ClamAV and MailHog
 docker compose up -d
 
-# 2. Create the drr-content bucket in MinIO (one-time; safe to re-run)
-docker compose run --rm createbuckets
-
-# 3. Install dependencies
+# 2. Install dependencies
 npm install
 cp .env.example .env   # fill in real values — see .env.example's own comments
 
-# 4. Apply the schema
+# 3. Apply the schema
 npx prisma migrate deploy   # or: npm run prisma:migrate (interactive, for schema changes)
 
-# 5. Optional: seed demo/UAT data (DEV-ONLY credentials — see prisma/seed.ts's
+# 4. Optional: seed demo/UAT data (DEV-ONLY credentials — see prisma/seed.ts's
 #    own header warning; never run this against a production database)
 npm run prisma:seed
 
-# 6. Run the app
+# 5. Run the app
 npm run dev
 
-# 7. In a second terminal, run the background worker (digests, link-check,
+# 6. In a second terminal, run the background worker (digests, link-check,
 #    PII deletion, audit retention)
 npm run worker
 ```

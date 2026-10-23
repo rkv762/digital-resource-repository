@@ -70,18 +70,23 @@ services:
         limits: { cpus: "1", memory: 512m }
 
   minio:
-    image: minio/minio:latest
+    # Note: MinIO's own minio/minio Docker Hub/quay.io images now require an
+    # authenticated pull (401 anonymously). The Bitnami-maintained image
+    # stays freely pullable and is a drop-in replacement for self-hosting;
+    # for production, prefer a managed S3-compatible service instead (see
+    # the encryption-at-rest note below) and drop this service entirely.
+    image: bitnami/minio:latest
     restart: always
-    command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:?set in .env}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:?set in .env}
+      MINIO_DEFAULT_BUCKETS: ${S3_BUCKET:-drr-content}
     volumes:
       # Same at-rest encryption note as pgdata above. A production
       # deployment on a real S3-compatible managed service (rather than
       # self-hosted MinIO) should enable that provider's own server-side
       # encryption instead — see docs/security-review-checklist.md.
-      - miniodata:/data
+      - miniodata:/bitnami/minio/data
     deploy:
       resources:
         limits: { cpus: "1", memory: 1g }

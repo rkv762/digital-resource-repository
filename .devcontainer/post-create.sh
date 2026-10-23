@@ -24,16 +24,13 @@ echo "Applying Prisma schema..."
 npx prisma generate
 npx prisma migrate deploy || echo "No migrations applied yet — schema may need 'npx prisma migrate dev' on first change."
 
-echo "Waiting for MinIO to accept connections..."
+echo "Waiting for MinIO to accept connections (it auto-creates the drr-content bucket via MINIO_DEFAULT_BUCKETS)..."
 for i in $(seq 1 30); do
   if curl -sf http://localhost:9000/minio/health/live >/dev/null 2>&1; then
     break
   fi
   sleep 2
 done
-
-echo "Creating the drr-content bucket in MinIO (idempotent)..."
-docker compose run --rm createbuckets || echo "Could not auto-create the MinIO bucket — create 'drr-content' manually at http://localhost:9001 (drr_minio / drr_minio_password)."
 
 echo ""
 echo "Setup complete. Next steps:"
