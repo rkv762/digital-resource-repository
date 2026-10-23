@@ -14,9 +14,11 @@ interface FileInfo {
 }
 
 interface ItemDetail extends ContentItemCardData {
-  isExternalLink: boolean;
+  isExternalLink?: boolean;
   externalUrl?: string | null;
-  files: FileInfo[];
+  files?: FileInfo[];
+  isTeaser?: boolean;
+  teaserLabel?: string;
 }
 
 const SCORM_ZIP_MIME = 'application/zip';
@@ -52,7 +54,29 @@ export default function ItemDetailPage({ params }: { params: { id: string } }) {
   if (error) return <p className="text-sm text-red-700">{error}</p>;
   if (!item) return <p className="text-sm text-slate-500">Loading…</p>;
 
-  const file = item.files[0];
+  // FR-13.3: a Restricted item with publicTeaser=YES is served to an
+  // anonymous visitor as a teaser — title/Category/Subcategory/source
+  // organisation/year/summary only, no file/preview/download reference at
+  // all (not merely hidden on this page — the API response itself never
+  // includes one). Render that strictly limited view, not the full page.
+  if (item.isTeaser) {
+    return (
+      <div className="max-w-xl space-y-4 rounded border border-dashed border-slate-300 bg-slate-50 p-6">
+        <h1 className="text-2xl font-bold text-slate-800">{item.title}</h1>
+        <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-slate-600">
+          <div><dt className="inline font-medium">Year of original publication: </dt><dd className="inline">{item.yearOfOriginalPublication}</dd></div>
+          <div><dt className="inline font-medium">Source organisation: </dt><dd className="inline">{item.sourceOrganisationName}</dd></div>
+        </dl>
+        {item.summary && <p className="text-slate-700">{item.summary}</p>}
+        <p className="font-medium text-brand-700">{item.teaserLabel ?? 'Available to member Discoms — log in'}</p>
+        <a href="/login" className="inline-block rounded bg-brand-700 px-4 py-2 text-sm text-white">
+          Member Login
+        </a>
+      </div>
+    );
+  }
+
+  const file = item.files?.[0];
 
   return (
     <div className="space-y-6">

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { optionalIdentity } from '@/lib/optional-identity';
-import { visibleAccessTiersFor, redactForViewer } from '@/lib/visibility';
+import { visibleAccessTiersFor, getPublicView } from '@/lib/visibility';
+import { MEMBER_ONLY_CONTENT_MODULE_KEYS } from '@/lib/member-only-gate';
 import { expandQueryTerms, listSynonyms } from '@/lib/search-synonyms';
 import { buildTsQueryExpression, buildContentSortOrder, type ContentSortKey } from '@/lib/search-query';
 
@@ -32,9 +33,11 @@ interface RawRow {
   downloadCount: number;
   viewCount: number;
   accessTier: string;
+  publicTeaser: string;
   functionalGroup: string | null;
   rank: number | null;
 }
+
 
 /**
  * FR-5.2 (central search, across every module) + FR-5.7 (per-module search,
@@ -57,10 +60,15 @@ export async function GET(req: NextRequest) {
   const dateTo = url.searchParams.get('dateTo');
   const sortParam = url.searchParams.get('sort') as ContentSortKey | null;
   const page = Math.max(1, Number(url.searchParams.get('page') ?? '1') || 1);
+  // FR-13.5: "a filter to show only openable items" — drops FR-13.3 teaser
+  // rows (visible but not downloadable/viewable) for an anonymous visitor.
+  // Meaningless (and ignored) for a logged-in viewer, who has no teaser rows.
+  const openableOnly = url.searchParams.get('openableOnly') === 'true';
 
   const identity = await optionalIdentity(req);
   const viewer = { loginType: identity?.loginType ?? null };
   const tiers = visibleAccessTiersFor(viewer);
+  const isAnonymous = viewer.loginType === null;
 
   const synonymRows = await listSynonyms();
   const expandedTerms = q ? expandQueryTerms(q, synonymRows) : [];
@@ -68,10 +76,23 @@ export async function GET(req: NextRequest) {
 
   const { orderBy, usesRelevanceRanking } = buildContentSortOrder(sortParam ?? undefined, !!tsQuery);
 
+  // FR-13.3: an anonymous visitor's visible set is PUBLIC items (full) PLUS
+  // RESTRICTED items with publicTeaser='YES' (shown as a teaser only, via
+  // getPublicView below) — RESTRICTED items with publicTeaser NO/UNSET never
+  // match this condition at all, so they cannot appear even as a title, a
+  // facet count, or a zero-vs-nonzero result-count signal. A logged-in viewer
+  // keeps the existing tiers-based condition (PUBLIC + RESTRICTED, in full).
+  const accessCondition = isAnonymous
+    ? Prisma.sql`("accessTier" = 'PUBLIC' OR ("accessTier" = 'RESTRICTED' AND "publicTeaser" = 'YES'))`
+    : Prisma.sql`"accessTier" IN (${Prisma.join(tiers)})`;
+
   const conditions: Prisma.Sql[] = [
     Prisma.sql`"state" = 'PUBLISHED'`,
-    Prisma.sql`"accessTier" IN (${Prisma.join(tiers)})`,
+    accessCondition,
   ];
+  if (isAnonymous) {
+    conditions.push(Prisma.sql`"module" NOT IN (${Prisma.join(MEMBER_ONLY_CONTENT_MODULE_KEYS)})`);
+  }
   if (moduleKey) conditions.push(Prisma.sql`"module" = ${moduleKey}`);
   if (subcategoryId) conditions.push(Prisma.sql`"subcategoryId" = ${subcategoryId}`);
   if (dateFrom) conditions.push(Prisma.sql`"datePosted" >= ${new Date(dateFrom)}`);
@@ -101,7 +122,7 @@ export async function GET(req: NextRequest) {
     rows = await prisma.$queryRaw<RawRow[]>(Prisma.sql`
       SELECT id, module, "subcategoryId", title, summary, "sourceOrganisationName",
              "yearOfOriginalPublication", "datePosted", "aidaEndorsed", "downloadCount",
-             "viewCount", "accessTier", "functionalGroup" ${rankSelect}
+             "viewCount", "accessTier", "publicTeaser", "functionalGroup" ${rankSelect}
       FROM "ContentItem"
       WHERE ${whereSql}
       ORDER BY ${orderSql}
@@ -140,19 +161,30 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const items = rows.map((row) => redactForViewer(viewer, row as any));
+  // FR-13.3: map each row through the single public-view chokepoint — a
+  // RESTRICTED+teaser=YES row becomes the strictly-limited teaser shape
+  // (never the full redacted row, which would leak downloadCount/full
+  // summary beyond what FR-13.3 allows); everything else behaves exactly as
+  // the pre-FR-13 redactForViewer call did.
+  let items = rows.map((row) => getPublicView(row as any, viewer));
+  if (openableOnly) {
+    items = items.filter((v) => v.mode !== 'teaser');
+  }
+  const resultItems = items.map((v) => ({ ...(v.item as Record<string, unknown>), _mode: v.mode }));
 
   // FR-5.1 facets: Category and Subcategory counts over the same
   // state/accessTier-filtered (but not module/subcategory-filtered) set, so
-  // the facet list reflects what else is browsable from here.
-  const facetConditions = conditions.filter((_, i) => i < 2); // state + accessTier only
+  // the facet list reflects what else is browsable from here. Number of base
+  // conditions varies (anonymous adds the member-only-module exclusion).
+  const baseConditionCount = isAnonymous ? 3 : 2;
+  const facetConditions = conditions.filter((_, i) => i < baseConditionCount);
   const facetWhereSql = Prisma.join(facetConditions, ' AND ');
   const moduleFacets = await prisma.$queryRaw<Array<{ module: string; count: bigint }>>(Prisma.sql`
     SELECT module, COUNT(*)::bigint AS count FROM "ContentItem" WHERE ${facetWhereSql} GROUP BY module
   `).catch(() => []);
 
   return NextResponse.json({
-    items,
+    items: resultItems,
     page,
     pageSize: PAGE_SIZE,
     totalCount,

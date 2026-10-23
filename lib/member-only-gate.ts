@@ -46,3 +46,12 @@ export async function requireMemberOrPrivileged(req: NextRequest) {
  * lib/rbac.ts#ROUTE_ROLE_GUARDS by convention — not auto-derived from it, to
  * avoid import cycles between the Edge-safe middleware and this Node module. */
 export const MEMBER_ONLY_MODULE_PREFIXES = ['/gallery', '/experts', '/go-to-discom-partner'] as const;
+
+/** FR-13.6/FR-7.9/FR-8.5/FR-8.8 regression guard, named from the FR-13 angle:
+ * the ModuleKey values that must never surface to an anonymous searcher.
+ * Structurally these three live in ExpertProfile/DiscomWorkListing/
+ * TechnologyListing, not ContentItem, so app/api/search/route.ts can never
+ * actually select one — this list is the second, defense-in-depth filter
+ * applied directly in that route's SQL WHERE clause, and the single place
+ * both the route and its regression test import it from. */
+export const MEMBER_ONLY_CONTENT_MODULE_KEYS = ['EXPERTS', 'GO_TO_DISCOM_PARTNER', 'TECH_GALLERY'] as const;

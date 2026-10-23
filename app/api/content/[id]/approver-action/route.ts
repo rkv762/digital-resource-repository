@@ -5,6 +5,7 @@ import { approverDecisionSchema } from '@/lib/validation';
 import { applyTransition } from '@/lib/content-workflow-service';
 import { notifyInPortal, notifyMembersOfPublication } from '@/lib/notify';
 import { assertCanConfirmAidaEndorsed } from '@/lib/aida-endorsement';
+import { recordAuditEvent } from '@/lib/audit';
 
 // FR-4.4: Approver confirms+publishes (with/without AIDA Endorsed), rejects,
 // or returns to Reviewer with suggestions — closing the loop to FR-4.3.
@@ -30,12 +31,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   if (parsed.data.decision === 'REJECT') {
     const updated = await applyTransition({ item, to: 'REJECTED', actorId: identity.userId, actorRole: 'APPROVER', comment: parsed.data.comment });
+    await recordAuditEvent({ actorId: identity.userId, action: 'content.approval.reject', targetType: 'ContentItem', targetId: item.id, result: 'SUCCESS' });
     await notifyInPortal({ userId: item.submittedById, eventType: 'CONTENT_REJECTED', payload: { contentItemId: item.id, comment: parsed.data.comment } });
     return NextResponse.json({ item: updated });
   }
 
   if (parsed.data.decision === 'RETURN') {
     const updated = await applyTransition({ item, to: 'UNDER_REVIEW', actorId: identity.userId, actorRole: 'APPROVER', comment: parsed.data.comment });
+    await recordAuditEvent({ actorId: identity.userId, action: 'content.approval.return', targetType: 'ContentItem', targetId: item.id, result: 'SUCCESS' });
     return NextResponse.json({ item: updated });
   }
 
@@ -61,6 +64,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       datePosted: item.datePosted ?? new Date(), // FR-3.6/4.5: date posted, set once, on first publish
     },
   });
+  await recordAuditEvent({ actorId: identity.userId, action: 'content.approval.publish', targetType: 'ContentItem', targetId: item.id, result: 'SUCCESS', metadata: { aidaEndorsed: parsed.data.aidaEndorsed ?? false } });
   await notifyInPortal({ userId: item.submittedById, eventType: 'CONTENT_APPROVED', payload: { contentItemId: item.id } });
   // FR-6.5: notify every Member (digest by default, immediate for opted-in Members) only on the
   // actual first publish, not on a re-publish after an FR-10.3 route-for-update — a republish

@@ -70,6 +70,12 @@ export const ROUTE_ROLE_GUARDS: Array<{ prefix: string; allowed: LoginType[] }> 
   // below since roleGuardForPath takes the first matching prefix.
   { prefix: '/admin/system-config/gallery-criteria', allowed: ['ADMIN', 'REVIEWER', 'APPROVER'] },
   { prefix: '/admin/system-config/aida-criteria', allowed: ['ADMIN', 'REVIEWER', 'APPROVER'] },
+  // FR-12.2: role-based reporting view — Reviewer/Approver each see their own
+  // RACI-scoped slice (lib/raci.ts), Admin sees everything; listed ahead of
+  // the general '/admin' Admin-only guard below for the same reason as the
+  // two system-config exceptions above.
+  { prefix: '/admin/audit-log', allowed: ['ADMIN', 'REVIEWER', 'APPROVER'] },
+  { prefix: '/api/admin/audit-log', allowed: ['ADMIN', 'REVIEWER', 'APPROVER'] },
   { prefix: '/admin', allowed: ['ADMIN'] },
   { prefix: '/reviewer', allowed: ['REVIEWER', 'ADMIN'] },
   { prefix: '/approver', allowed: ['APPROVER'] },

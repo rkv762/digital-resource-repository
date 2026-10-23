@@ -80,6 +80,27 @@ export async function setGalleryQualifyingCriteria(text: string): Promise<void> 
   });
 }
 
+// ---------------------------------------------------------------------------
+// FR-13.7: anonymous-download rate limit, Admin-configurable without redeploy.
+// ---------------------------------------------------------------------------
+
+const ANONYMOUS_DOWNLOAD_LIMIT_KEY = 'anonymous.downloadLimitPerHour';
+const DEFAULT_ANONYMOUS_DOWNLOAD_LIMIT = 50;
+
+export async function getAnonymousDownloadLimitPerHour(): Promise<number> {
+  const row = await prisma.systemConfig.findUnique({ where: { key: ANONYMOUS_DOWNLOAD_LIMIT_KEY } });
+  const value = row?.value as number | undefined;
+  return typeof value === 'number' && value > 0 ? value : DEFAULT_ANONYMOUS_DOWNLOAD_LIMIT;
+}
+
+export async function setAnonymousDownloadLimitPerHour(limit: number): Promise<void> {
+  await prisma.systemConfig.upsert({
+    where: { key: ANONYMOUS_DOWNLOAD_LIMIT_KEY },
+    create: { key: ANONYMOUS_DOWNLOAD_LIMIT_KEY, value: limit },
+    update: { value: limit },
+  });
+}
+
 export async function getAidaEndorsedCriteria(): Promise<string> {
   const row = await prisma.systemConfig.findUnique({ where: { key: AIDA_ENDORSED_CRITERIA_KEY } });
   return (row?.value as string | undefined) ?? '';

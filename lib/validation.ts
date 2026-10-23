@@ -136,6 +136,10 @@ export const reviewerDecisionSchema = z.object({
   // FR-9.2: Reviewer may flag a candidate for AIDA Endorsed; only the
   // Approver can confirm it (see approverDecisionSchema below).
   aidaEndorsedCandidate: z.boolean().optional(),
+  // FR-13.4: Reviewer must set this (YES/NO) on a Restricted item before
+  // forwarding to Approver — lib/public-teaser-gate.ts enforces it as a hard
+  // gate regardless of whether the UI actually sends this field.
+  publicTeaser: z.enum(['YES', 'NO']).optional(),
 });
 
 export const approverDecisionSchema = z.object({

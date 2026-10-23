@@ -1,4 +1,4 @@
-import type { AccessTier, FunctionalGroup, LoginType } from '@prisma/client';
+import type { AccessTier, FunctionalGroup, LoginType, PublicTeaser } from '@prisma/client';
 
 // FR-3.3: Functional Group is visible to logged-in Members and privileged
 // logins (Admin/Reviewer/Approver), never to anonymous/public viewers, and
@@ -63,7 +63,14 @@ export function redactForViewer<T extends VisibilitySourceItem>(
 ): Partial<T> {
   const result: Partial<T> = { ...item };
 
-  if (!canSeeFunctionalGroup(viewer)) {
+  // FR-13.2: a documented, narrow EXCEPTION to FR-3.3's general rule above —
+  // an anonymous/public visitor DOES see Functional Group, but only on a
+  // Public-tier item. `item.accessTier` may be undefined for a shape that
+  // never carried it (e.g. a teaser row built elsewhere); in that case this
+  // exception simply does not apply and the general FR-3.3 rule stands.
+  const functionalGroupVisible =
+    canSeeFunctionalGroup(viewer) || (item as { accessTier?: AccessTier }).accessTier === 'PUBLIC';
+  if (!functionalGroupVisible) {
     delete (result as Record<string, unknown>).functionalGroup;
   }
 
@@ -100,4 +107,87 @@ export function canAccessRestrictedItem(viewer: Viewer, accessTier: AccessTier):
  */
 export function visibleAccessTiersFor(viewer: Viewer): AccessTier[] {
   return viewer.loginType !== null ? ['PUBLIC', 'RESTRICTED'] : ['PUBLIC'];
+}
+
+// ---------------------------------------------------------------------------
+// FR-13.2/FR-13.3: the single chokepoint for what an anonymous/non-member
+// visitor may see of a single ContentItem. This is distinct from
+// visibleAccessTiersFor (which decides the *set* of tiers a listing query
+// may include) and from canAccessRestrictedItem (which only answers
+// "may this viewer open the file at all"): getPublicView decides, for a
+// single already-known item, the full tri-state outcome FR-13.3 specifies:
+//   - 'full'   — Public item (or any item to a logged-in viewer): every
+//                FR-13.2 field, viewable/downloadable.
+//   - 'teaser' — Restricted item with publicTeaser=YES, anonymous viewer:
+//                title/Category/Subcategory/source organisation/year/summary
+//                ONLY, with the "Available to member Discoms — log in" label;
+//                never a file reference, filename, preview or download link.
+//   - 'hidden' — Restricted item with publicTeaser=NO or UNSET, anonymous
+//                viewer: invisible in every listing/search/count, exactly as
+//                if it did not exist to that viewer.
+// Every anonymous-reachable surface (search, item detail, newly-added, a
+// future sitemap) must call this rather than re-deriving the tri-state rule.
+
+export type PublicViewMode = 'full' | 'teaser' | 'hidden';
+
+export interface PublicTeaserSourceItem {
+  id: string;
+  title: string;
+  module: unknown;
+  subcategoryId?: string | null;
+  sourceOrganisationName: string;
+  yearOfOriginalPublication: number;
+  summary?: string | null;
+  accessTier: AccessTier;
+  publicTeaser: PublicTeaser;
+  [key: string]: unknown;
+}
+
+export const PUBLIC_TEASER_LABEL = 'Available to member Discoms — log in';
+
+/** Builds the strictly-limited teaser shape — title/Category/Subcategory/
+ * source organisation/year/summary only. No file, filename, preview or
+ * download reference is ever included, by construction (not by omission from
+ * a larger object) — FR-13.3's "no file/preview/download-link/filename". */
+export function buildTeaserView(item: PublicTeaserSourceItem) {
+  return {
+    id: item.id,
+    title: item.title,
+    module: item.module,
+    subcategoryId: item.subcategoryId ?? null,
+    sourceOrganisationName: item.sourceOrganisationName,
+    yearOfOriginalPublication: item.yearOfOriginalPublication,
+    summary: item.summary ?? null,
+    isTeaser: true as const,
+    teaserLabel: PUBLIC_TEASER_LABEL,
+  };
+}
+
+export interface PublicViewResult<T> {
+  mode: PublicViewMode;
+  item: Partial<T> | ReturnType<typeof buildTeaserView> | null;
+}
+
+export function getPublicView<T extends PublicTeaserSourceItem>(
+  item: T,
+  viewer: Viewer,
+): PublicViewResult<T> {
+  // Any authenticated login (Member or privileged) is outside FR-13's
+  // anonymous-visitor scope entirely — the existing FR-3.3 redaction rule
+  // (redactForViewer) governs what they see, not this function.
+  if (viewer.loginType !== null) {
+    return { mode: 'full', item: redactForViewer(viewer, item as unknown as VisibilitySourceItem) as Partial<T> };
+  }
+
+  if (item.accessTier === 'PUBLIC') {
+    return { mode: 'full', item: redactForViewer(viewer, item as unknown as VisibilitySourceItem) as Partial<T> };
+  }
+
+  // RESTRICTED + anonymous from here on.
+  if (item.publicTeaser === 'YES') {
+    return { mode: 'teaser', item: buildTeaserView(item) };
+  }
+
+  // publicTeaser === 'NO' or 'UNSET': fully invisible (FR-13.3).
+  return { mode: 'hidden', item: null };
 }

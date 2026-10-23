@@ -981,3 +981,363 @@ meaningful); the pure logic underneath them
 `lib/expert-consent.ts`, `lib/pii-deletion.ts`, `lib/aida-endorsement.ts`,
 `lib/member-only-gate.ts`) is fully unit-tested instead, matching this
 phase's brief.
+
+## Phase 5 — FR-11 (KPI Monitoring Dashboard), FR-12 (Reporting & Audit Trail), FR-13 (Public/Non-Member Access)
+
+### Schema changes made in this phase
+
+None. Every model FR-11/FR-12/FR-13 needed (`SearchQueryLog`, `WorkflowEvent`,
+`AuditEvent`, `ManualKpiEntry`, `AnonymousDownloadLog`, `ContentItem.publicTeaser`,
+`.downloadCount`, `.viewCount`) already existed from Phases 2-4; this phase is
+entirely new `lib/`/`app/` code plus one new `SystemConfig` key
+(`anonymous.downloadLimitPerHour`), the same "admin-configurable without
+redeploy" pattern every prior phase's `SystemConfig` keys use.
+
+### FR-13.2/FR-13.3: the public-view chokepoint (read this first — it's the security boundary)
+
+`lib/visibility.ts#getPublicView(item, viewer)` is the single function that
+decides, for one `ContentItem`, whether an anonymous visitor gets `'full'`
+(Public item — every FR-13.2 field, including the documented FR-13.2
+EXCEPTION that Functional Group *is* shown on a Public item to an anonymous
+visitor, unlike FR-3.3's general rule, implemented as one extra condition
+inside `redactForViewer` rather than a second code path), `'teaser'`
+(Restricted + `publicTeaser=YES` — `buildTeaserView` constructs the teaser
+shape field-by-field, so a file/filename/download link/preview/full summary
+can never leak into it by accident, since nothing copies the source object
+wholesale), or `'hidden'` (Restricted + `publicTeaser` NO or UNSET — the item
+is refused with a 404/403 depending on the caller, exactly as if it did not
+exist). A logged-in viewer (Member or privileged) always gets `'full'`,
+deferring to the existing FR-3.3 `redactForViewer` rule for field-level
+redaction, unchanged from Phase 2.
+
+Every anonymous-reachable surface in this phase was updated to call this
+single function rather than re-deriving the tri-state rule:
+- `app/api/items/[id]/route.ts` — item detail; `'hidden'` returns 403,
+  `'teaser'` returns the teaser shape with `related: []` (no related-items
+  rail — a teaser is a "log in" prompt, not a browsing surface), `'full'`
+  behaves exactly as Phase 3 built it.
+- `app/api/search/route.ts` — the WHERE clause itself now admits
+  `accessTier='RESTRICTED' AND publicTeaser='YES'` for an anonymous caller
+  (previously excluded entirely), and every row is then mapped through
+  `getPublicView` before being returned — a `'hidden'` row is never selected
+  in the first place (the SQL condition already excludes it), so it cannot
+  appear in `totalCount`, a facet count, or a zero-vs-nonzero search-log
+  signal either.
+- `lib/newly-added.ts#getNewlyAddedItems` — same treatment for the FR-6.1/
+  FR-13.1 "Newly Added" strip.
+- `components/ContentItemCard.tsx` / `app/items/[id]/page.tsx` — both render
+  a distinct, visually-marked teaser block (dashed border, "log in" label,
+  link to `/login`) when `item.isTeaser` is set, never the normal full-item
+  layout with blank/missing fields.
+
+**Unit-tested across the full matrix** in `tests/get-public-view.test.ts`:
+Public × {YES,NO,UNSET} × {anonymous,Member,Admin} and Restricted ×
+{YES,NO,UNSET} × {anonymous,Member,Admin} — 14 cases, including explicit
+assertions that `files`, `downloadCount`, `accessTier` and `functionalGroup`
+are `undefined` on a teaser object (not just "the UI doesn't render them" —
+they are genuinely absent from the object the route returns).
+
+### FR-13.4 hard gate: publicTeaser required before forwarding a Restricted item
+
+Previously (Phase 2/4) `publicTeaser` existed on the schema but nothing ever
+checked it — a Reviewer could forward a Restricted item to Approver while it
+sat at the `UNSET` default forever, silently defeating FR-13.3's
+teaser/hidden rule (an item stuck at UNSET is permanently hidden from
+anonymous visitors, which is a safe default but not the Reviewer's actual
+decision). `lib/public-teaser-gate.ts#assertPublicTeaserSetBeforeForward` is
+now called in `app/api/content/[id]/reviewer-action/route.ts` immediately
+before the `UNDER_REVIEW -> PENDING_APPROVAL` transition — a direct API call
+that skips the Reviewer-queue UI cannot bypass it, since the check reads the
+item's *persisted* `publicTeaser` value (optionally just updated by the same
+request's `publicTeaser` field, applied first), not anything the request
+merely claims. `app/reviewer/queue/page.tsx` gained the actual Yes/No control
+so a Reviewer sets this in the normal course of forwarding, not as an
+afterthought. Unit-tested in `tests/public-teaser-gate.test.ts`.
+
+### FR-11.2 turnaround time — computed, not newly tracked
+
+`lib/kpi/turnaround.ts#computeTurnaround` derives Admin/Reviewer/Approver
+turnaround purely from the existing `WorkflowEvent` history (no new tracking
+field, per the task's explicit instruction) — total time from the most
+recent "entered SUBMITTED" event to the final decision
+(APPROVED/PUBLISHED/REJECTED), split into three stage durations (Admin's own
+SUBMITTED→UNDER_REVIEW hop, Reviewer's own UNDER_REVIEW→PENDING_APPROVAL hop,
+Approver's own PENDING_APPROVAL→decision hop). Documented, deliberately
+simple rules for the ambiguous cases a real governance history produces:
+resubmission after `RETURNED` resets the measurement window to the latest
+submission (not the item's entire lifetime), and a `PENDING_APPROVAL <->
+UNDER_REVIEW` loop before the final decision is reflected in the Approver
+stage's duration (measured from the *last* hand-off into PENDING_APPROVAL),
+not silently dropped or double-counted. `computeTurnaroundByItem` groups a
+flat `WorkflowEvent` query by `contentItemId` for the dashboard's aggregate
+view; `averageHours` ignores items with no decision yet rather than treating
+them as zero. Unit-tested in `tests/kpi-turnaround.test.ts` (7 cases,
+including the resubmission and loop scenarios above).
+
+### FR-11.3/FR-11.4 KPI dashboard
+
+`lib/kpi/aggregate.ts#getKpiSnapshot` is the single aggregator
+(`app/admin/kpi-dashboard/page.tsx` and `app/api/admin/kpi/export/route.ts`
+both call it, so the on-screen numbers and the CSV export can never drift):
+launch (published items, active Members), usage split public-vs-Member
+(FR-13.8 — `SearchQueryLog.isAnonymous` for searches, `AuditEvent.actorId`
+null-vs-set for views/downloads), content-quality (FR-6.7 `ItemFeedback`
+useful/not-useful ratio), the FR-11.2 turnaround averages, and a storage
+line comparing the live `sum(ContentFile.sizeBytes)` against the SRS 6.1
+Year-1 baseline constants (`YEAR_1_STORAGE_BASELINE_RAW_BYTES` /
+`..._WITH_OVERHEAD_BYTES`, the documented midpoints of the SRS's 15-18GB/
+30-35GB ranges — this app has no visibility into actual backup/replication
+overhead, so the "with overhead" figure is shown as the SRS's own estimate,
+not something this code measures). Impact KPIs the System cannot measure
+(FR-11.3's own example: time saved, reduction in duplicate queries) are
+entered through a plain form on the same dashboard page into the existing
+`ManualKpiEntry` model (`POST /api/admin/kpi`) and listed alongside, never
+merged into, the computed numbers. `GET /api/admin/kpi/export` streams the
+same snapshot flattened to CSV (FR-11.4) via `lib/kpi/aggregate.ts#kpiSnapshotToCsv`.
+Like every other DB-backed route in this app, `getKpiSnapshot` is real Prisma
+code not exercised against a live Postgres in this sandbox; the pure
+computation it leans on (`lib/kpi/turnaround.ts`) is fully unit-tested
+instead, matching the established convention.
+
+### FR-12.1 audit trail: content transitions now also reach AuditEvent
+
+Phase 2/4 already wrote every state transition to `WorkflowEvent` (the
+content-specific trail) but only *edits* (not the transition itself) to
+`AuditEvent` (the cross-cutting log) in the admin/reviewer/approver action
+routes. This phase adds a `recordAuditEvent` call at every transition point
+that was missing one: `content.admin.forward` / `content.admin.return`
+(`admin-action`), `content.review.forward` / `content.review.return`
+(`reviewer-action`), `content.approval.publish` / `.reject` / `.return`
+(`approver-action`). The FR-4.7/FR-10.1 review-date propose/countersign
+actions already wrote to `AuditEvent` in Phase 2
+(`content.reviewDate.proposed` / `.countersigned`) — confirmed, not
+re-built. `WorkflowEvent` and `AuditEvent` remain two distinct tables with
+two distinct purposes, per the task's explicit instruction not to collapse
+them: `WorkflowEvent` is still the canonical per-item transition history
+(and the only thing `lib/kpi/turnaround.ts` reads), `AuditEvent` is the
+cross-cutting security/administrative log the audit-log page/RACI filter
+reads.
+
+`lib/audit-retention.ts` documents (and gives a single chokepoint to guard)
+the FR-12.1 retention policy: `assertEligibleForDeletion` throws for any
+`AuditEvent` younger than 3 years, so a future purge job cannot accidentally
+delete audit history early; `clampToSearchableWindow` enforces the "most
+recent 180 days searchable online" half by clamping any caller-requested
+date range, never silently expanding it past that window (the 3-year archive
+beyond it is "retained", not "online-searchable" — the SRS's own
+distinction). `worker/jobs/audit-retention.ts` is a new weekly BullMQ job
+that only *reports* (logs) how many rows have crossed the 3-year mark —
+**it never deletes anything**; archiving those rows to cold storage is an
+explicit operational decision outside this app's scope, matching the task's
+instruction to "guard against premature deletion," not implement deletion.
+
+### FR-12.2 role-based (RACI) reporting view
+
+**Important, documented assumption**: the SRS references an external
+Inception Report RACI matrix not available in this build. `lib/raci.ts`
+implements a reasonable, explicit stand-in (documented in that file's own
+header comment) rather than a transcription of that external document:
+Admin is Accountable for everything and sees every `AuditEvent` category;
+Reviewer is Responsible only for the review stage and sees `CONTENT_REVIEW`
+actions; Approver is Responsible only for the approval stage and the
+FR-4.7/FR-10.1 review-date countersignature, and sees `CONTENT_APPROVAL` +
+`REVIEW_SCHEDULE` actions; Member never reaches this view at all (not a
+party to any administrative action). `categorizeAuditAction` maps every
+actual `action` string already in use across this codebase (grep-verified
+against every existing `recordAuditEvent` call site, not guessed) to one of
+nine categories. `app/api/admin/audit-log/route.ts` (gated to
+ADMIN/REVIEWER/APPROVER via a new `lib/rbac.ts` prefix entry ahead of the
+general Admin-only `/admin` guard, the same pattern as the Phase 4
+gallery-criteria/aida-criteria exceptions) applies
+`clampToSearchableWindow` then `filterAuditEventsForRole`, and
+`app/admin/audit-log/page.tsx` is the date-range search UI over it. **Known
+simplification**: the role filter is applied in JS after a flat,
+unfiltered-by-category DB page (`take: 100`), not pushed into the SQL
+`WHERE` — meaning a Reviewer/Approver viewing a 100-row page of mostly
+Admin-only events could see fewer than 100 rows even though more exist
+further back; the honest fix is a category column precomputed at write time
+or a `WHERE action ~ ...` clause, flagged here rather than silently
+accepted as "good enough." Unit-tested in `tests/raci.test.ts` (category
+mapping, per-role visibility, and list-filtering).
+
+### FR-13.1 real public home page (replaces the Phase 1-4 placeholder stub)
+
+`app/page.tsx` is now a real server component: the 4 open document-module
+tiles, the 3 member-only tiles (Experts/Go-To-Discom-Partner/Tech-Gallery)
+derived from `lib/member-only-gate.ts#MEMBER_ONLY_MODULE_PREFIXES` — the
+exact same list `middleware.ts`/`lib/rbac.ts` already gate on, filtered
+rather than hand-typed again, so the home page cannot silently drift from
+the real access-control list — a central search box (`<form action="/search">`),
+the FR-6.1/FR-13.1 Newly Added strip via `getNewlyAddedItems({loginType:null})`
+(now itself FR-13.3-aware, see above), and Member Login / Register buttons
+(shown only when not already logged in, resolved server-side via
+`lib/session.ts#resolveSession` against the session cookie — the same check
+`middleware.ts` does, just read-only here since this route is intentionally
+outside `ROUTE_ROLE_GUARDS`). `app/about/page.tsx` and `app/contact/page.tsx`
+are new, simple public pages (Contact is a plain mailto link, deliberately
+not a web form, so it can never be mistaken for the "no submission function
+to visitors" FR-13.10 boundary).
+
+### FR-13.5 "show only openable items" filter
+
+`app/api/search/route.ts` gained `?openableOnly=true`, which drops teaser
+(`getPublicView` mode `'teaser'`) rows from the result set — meaningless
+(and simply a no-op) for a logged-in viewer, who never receives a teaser row
+in the first place. `app/search/page.tsx` exposes it as a checkbox.
+
+### FR-13.6/FR-7.9/FR-8.5/FR-8.8 regression test, from the FR-13 angle
+
+Phase 4 already proved (via `tests/member-only-gate.test.ts`) that the route
+guard for Gallery/Experts/Go-To-Discom-Partner admits no anonymous caller.
+This phase adds `tests/fr13-search-exclusion.test.ts`, specifically testing
+the search/discovery angle the SRS's Section 8 acceptance criteria name:
+`app/api/search/route.ts` now also carries an explicit, defense-in-depth SQL
+exclusion (`"module" NOT IN (...)` for `EXPERTS`/`GO_TO_DISCOM_PARTNER`/
+`TECH_GALLERY`) on top of the structural guarantee that those modules live
+in different Prisma models the search query never touches — so a future
+schema change that ever puts those modules' content onto `ContentItem`
+cannot silently reopen this hole. The three module keys live in one place,
+`lib/member-only-gate.ts#MEMBER_ONLY_CONTENT_MODULE_KEYS`, imported by both
+the route and the test (never two independently-typed lists).
+
+### FR-13.7 anonymous download rate limiting
+
+`lib/anonymous-rate-limit.ts` — pure counting/window logic
+(`countWithinWindow`/`evaluateAnonymousDownloadRateLimit`, unit-tested in
+`tests/anonymous-rate-limit.test.ts` including the "reset" behaviour: a
+download from over an hour ago no longer counts, so the window rolls forward
+with no explicit reset step) plus a thin DB-backed wrapper
+(`checkAnonymousDownloadRateLimit`) that reads this IP's `AnonymousDownloadLog`
+rows from the last hour and the Admin-configured limit
+(`SystemConfig['anonymous.downloadLimitPerHour']`, default 50, settable via
+the new `app/api/admin/anonymous-rate-limit/route.ts` — no dedicated admin
+page for it yet, same "API exists, no UI yet" gap Phase 1 recorded for the
+sixth-device policy). Wired into `app/api/items/[id]/download/route.ts`:
+once an anonymous caller's hourly count reaches the limit, the route demands
+`?captchaToken=` and verifies it via the existing `lib/captcha.ts` (reused,
+not reimplemented) before proceeding; a Member/privileged download is never
+subject to this at all.
+
+### FR-13.8 public-vs-Member activity split
+
+Already-existing fields/tables carry this distinction end to end rather than
+adding new ones: `SearchQueryLog.isAnonymous` (Phase 3) for searches;
+`AuditEvent.actorId` null-vs-set for views (`content.view`, newly added this
+phase in `app/api/items/[id]/route.ts`) and downloads (`content.download`,
+Phase 3); `AnonymousDownloadLog` additionally records every anonymous
+download for the FR-13.7 rate limit. An anonymous download still increments
+`ContentItem.downloadCount` exactly like a Member's (no special-casing the
+counter itself — only the *logging* is split), satisfying "anonymous
+downloads count toward the item's download count." The FR-11.3 KPI
+dashboard's usage table shows all three (searches/views/downloads) as
+public-vs-Member columns.
+
+### FR-13.9 sitemap, robots, noindex
+
+`app/sitemap.ts` (Next.js App Router convention, `export const revalidate`
+rather than `dynamic = 'force-dynamic'` since a sitemap has no request to be
+dynamic *per*) lists only `ContentItem` rows with `state: 'PUBLISHED',
+accessTier: 'PUBLIC'` — structurally unable to include a teaser/hidden
+Restricted item or anything from the three member-only modules, same
+reasoning as the search-route regression test above. `app/robots.ts`
+disallows every logged-in/admin/member-only path. New thin `layout.tsx`
+files under `app/admin`, `app/reviewer`, `app/approver`, `app/gallery`,
+`app/experts`, `app/go-to-discom-partner` and `app/(member)` each export
+`metadata.robots = { index: false, follow: false }` — Next.js's
+`<meta name="robots">` equivalent — covering every logged-in area with one
+line per area rather than per page. **Known gap**: `app/items/[id]/page.tsx`
+is a `'use client'` component (inherited from Phase 3), so it cannot use
+`generateMetadata` to dynamically mark a *teaser* page `noindex` while
+leaving a full Public item page indexable — converting it to a server
+component with per-item `generateMetadata` is the correct fix and is flagged
+here rather than silently worked around; in practice a teaser page is never
+linked from the sitemap or any crawlable anonymous listing (search itself is
+also client-side and not indexed), so the practical exposure is low, but it
+is not the same guarantee as an explicit `noindex` tag.
+
+### FR-13.10 terms/privacy/disclaimer/cookie notice, and the "no visitor functions" check
+
+`components/PublicFooter.tsx` (linked from `app/about`, `app/contact`,
+`app/terms`, `app/privacy`) and `components/CookieNotice.tsx` (a dismissible
+banner in the root layout, `localStorage`-backed per-viewer dismissal only,
+wrapped in try/catch per this app's established browser-storage convention).
+`app/terms/page.tsx` carries the disclaimer text (Gallery paid-placement
+note, AIDA Endorsed is not a guarantee, attribution is never altered).
+Confirmed, not newly built: content submission (`/submit`), feedback
+(`/api/items/[id]/feedback`), and the Member digest opt-in (`/settings`) were
+already behind real auth checks from Phases 1-3 (`middleware.ts`'s
+`ROUTE_ROLE_GUARDS` for the pages, `requestIdentity`/session checks in the
+API routes) — not merely hidden by CSS/conditional rendering — so no visitor
+function needed to be newly gated this phase; this was verified by
+inspection of each route handler rather than assumed.
+
+### Explicitly stubbed / deferred (next engineer, please read)
+
+- **No live Postgres/Redis in this sandbox** (same caveat as every prior
+  phase) — `lib/kpi/aggregate.ts`, the audit-log route, the new search-route
+  SQL, and the new worker job are real code verified by `tsc --noEmit` and
+  `next build`, not exercised end-to-end.
+- **FR-12.2's role filter is post-query, not pushed into SQL** (see above) —
+  a documented, flagged simplification, not a silent gap.
+- **No admin UI for the anonymous-download rate limit** — the API
+  (`app/api/admin/anonymous-rate-limit`) and the `SystemConfig` key exist;
+  no settings page wraps it yet, same kind of gap Phase 1 left for the
+  sixth-device policy.
+- **`app/items/[id]/page.tsx` cannot dynamically set `noindex` for a teaser**
+  (still a client component) — see the FR-13.9 section above for why and the
+  practical exposure.
+- **No live end-to-end HTTP test** curling `/items/<restricted-no-teaser-id>`,
+  a Gallery/Experts/Go-To-Discom-Partner URL, or a direct file/stream URL
+  with no cookie and asserting the wire-level 403/404 — same honest gap every
+  prior phase has recorded for its own routes in this sandbox. What *is*
+  proven: `lib/visibility.ts#getPublicView` (the function every one of those
+  routes calls) is unit-tested across the full matrix, and inspection of
+  each route confirms it calls that function before returning anything.
+- **The home page's Newly Added / module tiles are not visually polished**
+  — functional against the real APIs, not a static mockup, same "wired
+  correctly, smoke-testable once a DB is up" status every prior phase's UI
+  carries.
+
+### Security-boundary verification (FR-13.3/FR-13.6, Section 8 acceptance criteria)
+
+Per the task's explicit instruction to be rigorous here:
+- **No Restricted file/preview/download reachable by direct URL to an
+  anonymous visitor, regardless of publicTeaser**: `lib/download-auth.ts#
+  canDownloadOrStream` (Phase 3, unchanged) calls `canAccessRestrictedItem`,
+  which returns `false` for any anonymous viewer on a `RESTRICTED` item
+  unconditionally — it has no `publicTeaser` parameter at all, so a teaser
+  item's file is exactly as unreachable as a hidden item's. Confirmed by
+  inspection of `app/api/items/[id]/download/route.ts` and
+  `.../stream/route.ts`, both still gated by this same function, and
+  `tests/download-auth.test.ts` (Phase 3, still passing) already covers
+  "refuses anonymous download of a Restricted item" unconditionally.
+- **No Gallery/Experts/Go-To-Discom-Partner content visible to anonymous
+  visitors anywhere**: the Phase 4 route-guard tests
+  (`tests/member-only-gate.test.ts`) plus this phase's
+  `tests/fr13-search-exclusion.test.ts` (the search/discovery angle) plus
+  the sitemap's structural `ContentItem`-only query (this phase) together
+  cover listing, detail, file/stream, search, and sitemap — the five
+  surfaces the SRS's own Section 8 criterion names. No test exercises a live
+  HTTP request (see the stubbed-items list above), but every code path that
+  could serve this content has been traced and either structurally cannot
+  reach these three models (search, sitemap) or is gated by the unit-tested
+  `isMemberOnlyGateSatisfied`/`roleGuardForPath` (listing, detail,
+  file/stream).
+
+### Tests
+
+`npm run test`: **184/184 passing** (the prior 145 plus 39 new —
+`tests/kpi-turnaround.test.ts`, `tests/get-public-view.test.ts`,
+`tests/public-teaser-gate.test.ts`, `tests/anonymous-rate-limit.test.ts`,
+`tests/raci.test.ts`, `tests/fr13-search-exclusion.test.ts`). `npx tsc
+--noEmit` is clean. `npx next build` completes successfully (same
+pre-existing harmless `bullmq`/`@valkey/valkey-glide` optional-dependency
+warning Phase 4 recorded, now also pulled in via the new
+`worker/jobs/audit-retention.ts` import chain — still a warning, not an
+error, zero build failures; the sitemap route's own "no DATABASE_URL" log
+line at build time is the same documented, expected behaviour every other
+DB-backed route in this app has during a `next build` with no live Postgres).
+Every new GET route that reads Prisma/request state has `export const
+dynamic = 'force-dynamic'`, except `app/sitemap.ts`/`app/robots.ts`, which
+use the Next.js-native `export const revalidate` convention instead, per the
+task's own instruction.

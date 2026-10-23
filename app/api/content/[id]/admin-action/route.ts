@@ -42,6 +42,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       actorRole: 'ADMIN',
       comment: parsed.data.comment,
     });
+    await recordAuditEvent({ actorId: identity.userId, action: 'content.admin.return', targetType: 'ContentItem', targetId: item.id, result: 'SUCCESS' });
     await notifyInPortal({ userId: item.submittedById, eventType: 'CONTENT_RETURNED', payload: { contentItemId: item.id, comment: parsed.data.comment } });
     return NextResponse.json({ item: updated });
   }
@@ -57,6 +58,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       comment: parsed.data.comment,
       extraData: { designatedReviewerId: reviewerId },
     });
+    await recordAuditEvent({ actorId: identity.userId, action: 'content.admin.forward', targetType: 'ContentItem', targetId: item.id, result: 'SUCCESS' });
     return NextResponse.json({ item: updated });
   } catch (err) {
     return NextResponse.json({ error: 'forward-failed', message: (err as Error).message }, { status: 409 });

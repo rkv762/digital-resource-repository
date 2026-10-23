@@ -11,6 +11,8 @@ interface QueueItem {
   rightsDeclaration: boolean;
   state: string;
   aidaEndorsedCandidate?: boolean;
+  accessTier?: string;
+  publicTeaser?: string;
 }
 
 // FR-4.3: Reviewer queue (UNDER_REVIEW items assigned to this Reviewer).
@@ -19,6 +21,7 @@ export default function ReviewerQueuePage() {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [comments, setComments] = useState<Record<string, string>>({});
   const [aidaCandidate, setAidaCandidate] = useState<Record<string, boolean>>({});
+  const [publicTeaser, setPublicTeaser] = useState<Record<string, 'YES' | 'NO' | ''>>({});
   const [message, setMessage] = useState<string | null>(null);
 
   async function refresh() {
@@ -39,6 +42,7 @@ export default function ReviewerQueuePage() {
         decision,
         comment: comments[id],
         ...(decision === 'FORWARD' ? { aidaEndorsedCandidate: !!aidaCandidate[id] } : {}),
+        ...(decision === 'FORWARD' && publicTeaser[id] ? { publicTeaser: publicTeaser[id] } : {}),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -70,6 +74,20 @@ export default function ReviewerQueuePage() {
               />
               Flag as AIDA Endorsed candidate (FR-9.2 — advisory only; the Approver decides)
             </label>
+            {item.accessTier === 'RESTRICTED' && (
+              <div className="mt-2 text-sm">
+                <label className="mr-2 font-medium">Public teaser (FR-13.4 — required before forwarding):</label>
+                <select
+                  value={publicTeaser[item.id] ?? item.publicTeaser ?? ''}
+                  onChange={(e) => setPublicTeaser({ ...publicTeaser, [item.id]: e.target.value as 'YES' | 'NO' | '' })}
+                  className="rounded border border-slate-300 px-2 py-1"
+                >
+                  <option value="">— not set —</option>
+                  <option value="YES">Yes — show a teaser to anonymous visitors</option>
+                  <option value="NO">No — fully hidden from anonymous visitors</option>
+                </select>
+              </div>
+            )}
             <textarea
               placeholder="Written suggestions (shown on return)"
               className="mt-2 w-full rounded border border-slate-300 px-2 py-1 text-sm"

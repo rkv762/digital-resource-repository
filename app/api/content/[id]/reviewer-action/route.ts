@@ -7,6 +7,7 @@ import { enforceAttributionOnEdit } from '@/lib/attribution';
 import { applyTransition, assignApprover } from '@/lib/content-workflow-service';
 import { notifyInPortal } from '@/lib/notify';
 import { assertCanFlagAidaEndorsedCandidate } from '@/lib/aida-endorsement';
+import { assertPublicTeaserSetBeforeForward, PublicTeaserRequiredError } from '@/lib/public-teaser-gate';
 
 // FR-4.3: Reviewer (same edit rights as Admin, FR-2.4) assesses the item —
 // the FR-3.9 rights declaration is on the record they're viewing — and
@@ -48,6 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       actorRole: identity.loginType,
       comment: parsed.data.comment,
     });
+    await recordAuditEvent({ actorId: identity.userId, action: 'content.review.return', targetType: 'ContentItem', targetId: item.id, result: 'SUCCESS' });
     await notifyInPortal({ userId: item.submittedById, eventType: 'CONTENT_RETURNED', payload: { contentItemId: item.id, comment: parsed.data.comment } });
     return NextResponse.json({ item: updated });
   }
@@ -55,6 +57,24 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   // FR-9.2: Reviewer-flagged candidate — advisory only, the Approver decides.
   if (parsed.data.aidaEndorsedCandidate !== undefined) {
     assertCanFlagAidaEndorsedCandidate(identity.loginType);
+  }
+
+  // FR-13.4: a Restricted item must have publicTeaser set (YES/NO) before it
+  // can be forwarded — apply the Reviewer's choice first (if sent), then
+  // enforce the gate as a hard check against the item as it now stands, not
+  // merely trusting that the UI asked for it.
+  let effectivePublicTeaser = item.publicTeaser;
+  if (parsed.data.publicTeaser) {
+    await prisma.contentItem.update({ where: { id: item.id }, data: { publicTeaser: parsed.data.publicTeaser } });
+    effectivePublicTeaser = parsed.data.publicTeaser;
+  }
+  try {
+    assertPublicTeaserSetBeforeForward({ accessTier: item.accessTier, publicTeaser: effectivePublicTeaser });
+  } catch (err) {
+    if (err instanceof PublicTeaserRequiredError) {
+      return NextResponse.json({ error: 'public-teaser-required', message: err.message }, { status: 409 });
+    }
+    throw err;
   }
 
   try {
@@ -72,6 +92,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           : {}),
       },
     });
+    await recordAuditEvent({ actorId: identity.userId, action: 'content.review.forward', targetType: 'ContentItem', targetId: item.id, result: 'SUCCESS' });
     return NextResponse.json({ item: updated });
   } catch (err) {
     return NextResponse.json({ error: 'forward-failed', message: (err as Error).message }, { status: 409 });

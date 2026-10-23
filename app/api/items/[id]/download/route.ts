@@ -4,6 +4,8 @@ import { optionalIdentity } from '@/lib/optional-identity';
 import { canDownloadOrStream } from '@/lib/download-auth';
 import { presignDownloadUrl } from '@/lib/storage';
 import { recordAuditEvent } from '@/lib/audit';
+import { checkAnonymousDownloadRateLimit, recordAnonymousDownload } from '@/lib/anonymous-rate-limit';
+import { verifyCaptcha } from '@/lib/captcha';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +33,27 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     return NextResponse.json({ error: decision.reason }, { status: decision.reason === 'NOT_PUBLISHED' ? 404 : 403 });
   }
 
+  // FR-13.7: anonymous downloads are rate-limited per IP (default 50/hour,
+  // Admin-configurable via SystemConfig); once the limit is hit, a CAPTCHA
+  // token (?captchaToken=) must verify before the download proceeds. A
+  // logged-in download (Member or privileged) is never subject to this —
+  // the rate limit is specifically about an anonymous, unauthenticated
+  // visitor hammering the endpoint.
+  if (!identity) {
+    const effectiveIp = ipAddress ?? 'unknown';
+    const rateLimit = await checkAnonymousDownloadRateLimit(effectiveIp);
+    if (rateLimit.requiresCaptcha) {
+      const captchaToken = req.nextUrl.searchParams.get('captchaToken');
+      const captchaResult = await verifyCaptcha(captchaToken);
+      if (!captchaResult.success) {
+        return NextResponse.json(
+          { error: 'captcha-required', message: `Anonymous download limit (${rateLimit.limit}/hour) reached; solve the CAPTCHA to continue.`, limit: rateLimit.limit },
+          { status: 429 },
+        );
+      }
+    }
+  }
+
   // Never double-count a client retry of the same download within a short
   // window (same item, same actor/IP) — a network retry must not inflate
   // the FR-6.4 visible count.
@@ -46,6 +69,12 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   });
 
   if (!recentDuplicate) {
+    // FR-13.8: an anonymous download counts toward the item's download count
+    // the same as a Member's (no special-casing the increment itself), but
+    // is additionally logged to AnonymousDownloadLog — both for the FR-13.7
+    // rate limit above and so the FR-11/FR-13.8 KPI dashboard can report
+    // public vs. Member download activity separately (actorId null vs set on
+    // the AuditEvent row below is the other half of that split).
     await prisma.contentItem.update({ where: { id: item.id }, data: { downloadCount: { increment: 1 } } });
     await recordAuditEvent({
       actorId: identity?.userId ?? null,
@@ -55,6 +84,9 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       result: 'SUCCESS',
       ipAddress: ipAddress ?? undefined,
     });
+    if (!identity) {
+      await recordAnonymousDownload(ipAddress ?? 'unknown', item.id);
+    }
   }
 
   try {

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import CookieNotice from '@/components/CookieNotice';
 
 export const metadata: Metadata = {
   title: 'Digital Resource Repository for DISCOMs',
@@ -27,6 +28,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </nav>
         </header>
         <main className="mx-auto max-w-6xl px-4 py-8">{children}</main>
+        <CookieNotice />
       </body>
     </html>
   );

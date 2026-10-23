@@ -16,6 +16,7 @@ export default function SearchPage() {
   const [expandedTerms, setExpandedTerms] = useState<string[]>([]);
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [openableOnly, setOpenableOnly] = useState(false);
 
   async function search() {
     const url = new URL('/api/search', window.location.origin);
@@ -23,6 +24,9 @@ export default function SearchPage() {
     if (module) url.searchParams.set('module', module);
     if (dateFrom) url.searchParams.set('dateFrom', dateFrom);
     if (dateTo) url.searchParams.set('dateTo', dateTo);
+    // FR-13.5: a visitor's results are Public items + permitted teasers; this
+    // filter drops the teasers (not directly openable/downloadable).
+    if (openableOnly) url.searchParams.set('openableOnly', 'true');
 
     const res = await fetch(url.toString());
     const data = await res.json().catch(() => ({}));
@@ -54,9 +58,13 @@ export default function SearchPage() {
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
         <input type="date" className="rounded border border-slate-300 px-2 py-1" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
         <input type="date" className="rounded border border-slate-300 px-2 py-1" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+        <label className="flex items-center gap-1 text-xs text-slate-600">
+          <input type="checkbox" checked={openableOnly} onChange={(e) => { setOpenableOnly(e.target.checked); search(); }} />
+          Show only items I can open (FR-13.5)
+        </label>
       </div>
 
       {expandedTerms.length > 1 && (
