@@ -1,3 +1,5 @@
+import AidaEndorsedBadge from './AidaEndorsedBadge';
+
 // FR-6.3: every item displays date posted, year of original publication,
 // source organisation, the AIDA Endorsed tag where applicable, and the
 // submitter's brief summary. FR-6.4: visible total download count.
@@ -21,11 +23,7 @@ export default function ContentItemCard({ item }: { item: ContentItemCardData })
     >
       <div className="flex items-start justify-between gap-2">
         <h3 className="font-semibold text-slate-900">{item.title}</h3>
-        {item.aidaEndorsed && (
-          <span className="shrink-0 rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-            AIDA Endorsed
-          </span>
-        )}
+        {item.aidaEndorsed && <AidaEndorsedBadge />}
       </div>
       {item.summary && <p className="mt-1 text-sm text-slate-600">{item.summary}</p>}
       <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">

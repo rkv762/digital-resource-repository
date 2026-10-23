@@ -50,3 +50,45 @@ export async function setOfferedFunctionalGroups(groups: FunctionalGroup[]) {
 }
 
 export { ALL_FUNCTIONAL_GROUPS };
+
+// ---------------------------------------------------------------------------
+// FR-7.8 / FR-9.4: Admin/ITPED-configurable guidance text, not hard-coded.
+//
+// Both are deliberately *guidance* shown to the human decision-maker (Admin
+// entering a Gallery listing; Reviewer/Approver deciding AIDA Endorsed
+// status) rather than a hard validation rule the System enforces, because
+// the SRS says AIDA will revise these criteria over time and a rigid
+// pass/fail check baked into the submission form would need a redeploy every
+// time the criteria changed — exactly what SystemConfig exists to avoid. The
+// actual accept/reject judgement stays a human one, same as every other
+// qualitative review step in this workflow.
+// ---------------------------------------------------------------------------
+
+const GALLERY_QUALIFYING_CRITERIA_KEY = 'gallery.qualifyingCriteria';
+const AIDA_ENDORSED_CRITERIA_KEY = 'aida.endorsedCriteria';
+
+export async function getGalleryQualifyingCriteria(): Promise<string> {
+  const row = await prisma.systemConfig.findUnique({ where: { key: GALLERY_QUALIFYING_CRITERIA_KEY } });
+  return (row?.value as string | undefined) ?? '';
+}
+
+export async function setGalleryQualifyingCriteria(text: string): Promise<void> {
+  await prisma.systemConfig.upsert({
+    where: { key: GALLERY_QUALIFYING_CRITERIA_KEY },
+    create: { key: GALLERY_QUALIFYING_CRITERIA_KEY, value: text },
+    update: { value: text },
+  });
+}
+
+export async function getAidaEndorsedCriteria(): Promise<string> {
+  const row = await prisma.systemConfig.findUnique({ where: { key: AIDA_ENDORSED_CRITERIA_KEY } });
+  return (row?.value as string | undefined) ?? '';
+}
+
+export async function setAidaEndorsedCriteria(text: string): Promise<void> {
+  await prisma.systemConfig.upsert({
+    where: { key: AIDA_ENDORSED_CRITERIA_KEY },
+    create: { key: AIDA_ENDORSED_CRITERIA_KEY, value: text },
+    update: { value: text },
+  });
+}

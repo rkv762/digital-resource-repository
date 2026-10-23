@@ -63,6 +63,13 @@ export function requirePermission(loginType: LoginType, permission: Permission):
 // prefix should be checked first by callers (middleware does this).
 export const ROUTE_ROLE_GUARDS: Array<{ prefix: string; allowed: LoginType[] }> = [
   { prefix: '/admin/internal', allowed: ['ADMIN'] }, // FR-2.6: never linked, Admin-only
+  // FR-7.8/FR-9.4: Gallery qualifying criteria / AIDA Endorsed criteria are
+  // Admin-editable guidance, but Reviewer/Approver must also be able to GET
+  // (not PUT — the handler itself narrows that) and see the same guidance at
+  // decision time; listed ahead of the general '/admin' ADMIN-only guard
+  // below since roleGuardForPath takes the first matching prefix.
+  { prefix: '/admin/system-config/gallery-criteria', allowed: ['ADMIN', 'REVIEWER', 'APPROVER'] },
+  { prefix: '/admin/system-config/aida-criteria', allowed: ['ADMIN', 'REVIEWER', 'APPROVER'] },
   { prefix: '/admin', allowed: ['ADMIN'] },
   { prefix: '/reviewer', allowed: ['REVIEWER', 'ADMIN'] },
   { prefix: '/approver', allowed: ['APPROVER'] },
@@ -72,6 +79,23 @@ export const ROUTE_ROLE_GUARDS: Array<{ prefix: string; allowed: LoginType[] }> 
   // here (Member submits/views own items, Admin/Reviewer/Approver drive the
   // workflow); each route handler narrows further by action.
   { prefix: '/api/content', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
+  // FR-7.9/FR-8.5/FR-8.8/FR-13.6: the Tech Gallery, Experts and Go-To Discom
+  // Partner modules are visible ONLY to authenticated Member and privileged
+  // logins — never an anonymous visitor, including by guessing a direct URL
+  // (listing, detail, file/stream, or API route). This is the single shared
+  // guard for every page and API route in all three modules: any login type
+  // satisfies it (that is exactly "Member and privileged logins"), and an
+  // anonymous request with no valid session is redirected/403'd the same way
+  // every other guarded prefix already is — no bespoke gate duplicated per
+  // route. See lib/member-only-gate.ts for the matching in-handler check
+  // (defense in depth for server components that don't go through
+  // middleware, and for documentation/tests).
+  { prefix: '/gallery', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
+  { prefix: '/experts', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
+  { prefix: '/go-to-discom-partner', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
+  { prefix: '/api/gallery', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
+  { prefix: '/api/experts', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
+  { prefix: '/api/go-to-discom-partner', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
 ];
 
 export function roleGuardForPath(pathname: string) {

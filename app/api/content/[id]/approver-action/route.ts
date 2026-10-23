@@ -4,6 +4,7 @@ import { requestIdentity } from '@/lib/request-identity';
 import { approverDecisionSchema } from '@/lib/validation';
 import { applyTransition } from '@/lib/content-workflow-service';
 import { notifyInPortal, notifyMembersOfPublication } from '@/lib/notify';
+import { assertCanConfirmAidaEndorsed } from '@/lib/aida-endorsement';
 
 // FR-4.4: Approver confirms+publishes (with/without AIDA Endorsed), rejects,
 // or returns to Reviewer with suggestions — closing the loop to FR-4.3.
@@ -38,8 +39,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json({ item: updated });
   }
 
-  // APPROVE: confirm + publish (FR-4.4/4.5). aidaEndorsed is a boolean the
-  // Approver sets now; the full FR-9 endorsement workflow UI is later phase.
+  // APPROVE: confirm + publish (FR-4.4/4.5). FR-9.1: AIDA Endorsed is a
+  // distinct, deliberate flag settable only by Approver — the route itself
+  // is already Approver-only, but assertCanConfirmAidaEndorsed is kept as an
+  // explicit, testable chokepoint rather than relying solely on the route
+  // guard above. FR-9.2: a Reviewer's candidate flag never auto-applies —
+  // the Approver may equally publish without it (aidaEndorsed defaults to
+  // false regardless of aidaEndorsedCandidate).
+  if (parsed.data.aidaEndorsed) {
+    assertCanConfirmAidaEndorsed(identity.loginType);
+  }
   const updated = await applyTransition({
     item,
     to: 'PUBLISHED',

@@ -4,6 +4,7 @@
 // and job logic are real and ready to run against docker-compose's redis.
 import { createLinkCheckWorker, scheduleWeeklyLinkCheck } from './jobs/link-check';
 import { createDigestWorker, scheduleDailyDigest } from './jobs/digest';
+import { createExpertPiiDeletionWorker } from './jobs/expert-pii-deletion';
 
 function wire(worker: import('bullmq').Worker) {
   worker.on('completed', (job, result) => {
@@ -22,9 +23,10 @@ async function main() {
 
   wire(createLinkCheckWorker());
   wire(createDigestWorker());
+  wire(createExpertPiiDeletionWorker()); // FR-8.3 — delayed, one job per withdrawal, scheduled on demand
 
   // eslint-disable-next-line no-console
-  console.log('[worker] external-link-check (weekly) and content-digest (daily, FR-6.5) workers started.');
+  console.log('[worker] external-link-check (weekly), content-digest (daily, FR-6.5) and expert-pii-deletion (FR-8.3, on-demand delayed) workers started.');
 }
 
 main().catch((err) => {

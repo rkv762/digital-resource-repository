@@ -6,6 +6,7 @@ import { recordAuditEvent } from '@/lib/audit';
 import { enforceAttributionOnEdit } from '@/lib/attribution';
 import { applyTransition, assignApprover } from '@/lib/content-workflow-service';
 import { notifyInPortal } from '@/lib/notify';
+import { assertCanFlagAidaEndorsedCandidate } from '@/lib/aida-endorsement';
 
 // FR-4.3: Reviewer (same edit rights as Admin, FR-2.4) assesses the item —
 // the FR-3.9 rights declaration is on the record they're viewing — and
@@ -51,6 +52,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json({ item: updated });
   }
 
+  // FR-9.2: Reviewer-flagged candidate — advisory only, the Approver decides.
+  if (parsed.data.aidaEndorsedCandidate !== undefined) {
+    assertCanFlagAidaEndorsedCandidate(identity.loginType);
+  }
+
   try {
     const approverId = await assignApprover();
     const updated = await applyTransition({
@@ -59,7 +65,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       actorId: identity.userId,
       actorRole: identity.loginType,
       comment: parsed.data.comment,
-      extraData: { designatedApproverId: approverId },
+      extraData: {
+        designatedApproverId: approverId,
+        ...(parsed.data.aidaEndorsedCandidate !== undefined
+          ? { aidaEndorsedCandidate: parsed.data.aidaEndorsedCandidate }
+          : {}),
+      },
     });
     return NextResponse.json({ item: updated });
   } catch (err) {

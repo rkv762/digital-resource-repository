@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import ContentItemCard, { type ContentItemCardData } from '@/components/ContentItemCard';
 import MediaPlayer from '@/components/MediaPlayer';
 import ScormPlayer from '@/components/ScormPlayer';
+import AidaEndorsedBadge from '@/components/AidaEndorsedBadge';
 
 interface FileInfo {
   id: string;
@@ -57,11 +58,7 @@ export default function ItemDetailPage({ params }: { params: { id: string } }) {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">{item.title}</h1>
-        {item.aidaEndorsed && (
-          <span className="mt-1 inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-            AIDA Endorsed
-          </span>
-        )}
+        {item.aidaEndorsed && <div className="mt-1"><AidaEndorsedBadge /></div>}
         <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm text-slate-600">
           <div><dt className="inline font-medium">Date posted: </dt><dd className="inline">{item.datePosted ? new Date(item.datePosted).toLocaleDateString() : '—'}</dd></div>
           <div><dt className="inline font-medium">Year of original publication: </dt><dd className="inline">{item.yearOfOriginalPublication}</dd></div>

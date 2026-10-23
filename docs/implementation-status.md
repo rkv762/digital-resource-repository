@@ -637,3 +637,347 @@ to be meaningful); the pure logic underneath them
 (`lib/search-synonyms.ts#expandQueryTerms`, `lib/search-query.ts`,
 `lib/duplicate-detection.ts`, `lib/digest.ts`, `lib/download-auth.ts`) is
 fully unit-tested instead.
+
+## Phase 4 — FR-7 (Technology Demonstration Gallery), FR-8 (Experts & Go-To Discom Partner), FR-9 (AIDA Endorsed Designation)
+
+### Schema changes made in this phase (additive only)
+
+- `TechnologyListing.designatedReviewerId`/`designatedApproverId`,
+  `ExpertProfile.designatedReviewerId`/`designatedApproverId`,
+  `DiscomWorkListing.designatedReviewerId`/`designatedApproverId` — FR-7.3/
+  FR-8.4/FR-8.10 all explicitly require "the same Admin -> Reviewer ->
+  Approver workflow as FR-4", which needs somewhere to record who is
+  currently assigned, the same way `ContentItem` already does. These are
+  plain scalar columns, deliberately **not** `@relation` fields back to
+  `User` (unlike `ContentItem`'s named relations) — adding three more named
+  relations per model would multiply `User`'s relation list for no
+  behavioural benefit; referential integrity for these is enforced in
+  application code (`lib/generic-workflow-service.ts`) the same way the
+  transition graph itself already is, not by the DB. Documented here as a
+  deliberate, lighter-weight choice for this phase's three newer models.
+- `ExpertProfile.consentWithdrawalDeletionDueAt`, `ExpertProfile.piiDeletedAt`
+  — FR-8.3's "delete within 2 working days of withdrawal, unless needed for
+  audit trail" needs a stored deadline and a tombstone marker; the row and
+  its `WorkflowEvent` history are never hard-deleted.
+- Migration SQL:
+  `prisma/migrations/20261023130000_fr7_fr8_fr9_gallery_experts_discom_partner/migration.sql`
+  (same "no live Postgres, no baseline yet" caveat as every prior phase's
+  migration file — fold into a real `prisma migrate dev --create-only` diff
+  once a baseline exists).
+
+### FR-7 Technology Demonstration Gallery — what's built
+
+- `app/admin/gallery/new/page.tsx` + `app/api/gallery/route.ts` (POST):
+  Admin-only entry form capturing the provider's written profile, field-
+  deployment evidence, technical validation summary and fee/paid-placement
+  terms (FR-7.1/7.2) — no self-service provider account exists anywhere in
+  this codebase, matching SRS 2.3.
+- `lib/generic-workflow-service.ts` + `app/api/gallery/[id]/action/route.ts`:
+  the same Admin -> Reviewer -> Approver graph as FR-4, reusing
+  `lib/workflow.ts`'s transition table directly rather than duplicating it
+  (see "the generalized workflow engine" section below) — FR-7.3.
+- `app/gallery/[id]/page.tsx`: FR-7.4's two requirements are both structural,
+  not just a label — a fixed "PAID PLACEMENT" banner, and the provider's own
+  claims (`profileText`) rendered in a visually distinct section (plain
+  border) from independently evidenced field-deployment/technical-validation
+  facts (`fieldDeploymentEvidence`/`technicalValidationSummary`, rendered in
+  a green-bordered section with its own heading).
+- `app/api/gallery/[id]/files/{presign,complete}/route.ts` +
+  `app/api/gallery/[id]/files/[fileId]/route.ts`: MP4 demo video (up to the
+  existing 1GB `MEDIA` default, Admin-overridable the same as FR-3.5) and
+  supporting PPT/PPTX/PDF/JPG/PNG, reusing `lib/file-validation.ts`,
+  `lib/storage.ts` and `lib/malware-scan.ts` outright rather than
+  reimplementing them — parallel routes to `app/api/content/upload/**`
+  rather than forcing a `TechnologyListing` through the `ContentItem`-shaped
+  upload flow. `components/MediaPlayer.tsx` gained one new optional prop
+  (`streamUrlOverride`) so the same player serves both `ContentItem` and
+  `TechnologyListing` files (FR-7.5/FR-6.6) — **not exercised against a live
+  MinIO/ClamAV in this sandbox**, same caveat as every prior phase's upload
+  pipeline.
+- Published attribution — provider organisation, category (`subjectArea`),
+  date of listing (`createdAt`) — shown on the detail page (FR-7.6).
+- `lib/gallery-financial-interest.ts` + `app/api/gallery/[id]/financial-interest/route.ts`:
+  FR-7.7's hard gate. `assertFinancialInterestDeclared` is called inside
+  `app/api/gallery/[id]/action/route.ts` **before** any transition is
+  attempted, re-derived from the persisted
+  `financialInterestDeclaredBy{Reviewer,Approver}` booleans — never from
+  anything the action request body claims — so a direct API call cannot
+  bypass it; only the `/financial-interest` endpoint itself can ever flip
+  those booleans, and only the acting Reviewer/Approver can flip their own.
+  Unit-tested in `tests/gallery-financial-interest.test.ts`.
+- `lib/system-config.ts#getGalleryQualifyingCriteria/setGalleryQualifyingCriteria`
+  (`SystemConfig['gallery.qualifyingCriteria']`) + `app/api/admin/system-config/gallery-criteria/route.ts`:
+  Admin-editable guidance text shown to Admin at entry time (FR-7.8). **This
+  is deliberately guidance, not a hard validation rule** — see the comment
+  in `lib/system-config.ts` for why (the SRS says AIDA will revise these
+  criteria over time, and a hard-coded pass/fail check would need a redeploy
+  every time they changed, defeating the point of `SystemConfig`). The
+  actual accept/reject judgement stays with the human Admin/Reviewer/
+  Approver, same as the rest of this qualitative review workflow.
+- FR-7.9 member-only gating — see the shared cross-cutting section below.
+
+### FR-8 Experts and Go-To Discom Partner — what's built
+
+- `app/admin/experts/new/page.tsx` + `app/api/experts/route.ts` (POST):
+  Admin enters an Expert's name, present organisation, years of experience,
+  email, area(s) of expertise (Appendix B) and supporting credentials, and
+  records which fields the expert consented to display via a checkbox list
+  (FR-8.1/8.2).
+- `lib/expert-consent.ts#redactExpertProfileForViewer`: the FR-8.2 "only
+  consented fields appear on the published profile" rule is enforced **at
+  render time**, in both `app/api/experts/route.ts` (GET, for a Member) and
+  `app/api/experts/[id]/route.ts` (GET), not only at entry time — a Member
+  never receives the raw row, only the redacted shape, regardless of what a
+  future edit path might fail to re-check. Unit-tested in
+  `tests/expert-consent.test.ts`, including the FR-8.3 "withdrawn consent
+  blanks every consentable field even if `consentFields` still lists them"
+  case and the FR-8.6 "`underUpdate` always passes through" case.
+- `app/api/experts/[id]/consent-withdraw/route.ts` (Admin-only) + FR-8.3:
+  withdrawal is two things, done atomically: (1) `consentWithdrawnAt` is set
+  immediately, which the redaction function above treats as "no fields
+  consented at all" — the profile is effectively hidden from any Member the
+  instant this call returns, with no separate "unpublish" step needed; (2) a
+  one-shot, delayed BullMQ job
+  (`worker/jobs/expert-pii-deletion.ts#createExpertPiiDeletionQueue`,
+  registered in `worker/index.ts`) is scheduled for the computed deadline
+  (`lib/pii-deletion.ts#expertPiiDeletionDeadline`) to null the PII fields
+  (`name`, `email`, `supportingCredentials`) — **the row and its
+  `WorkflowEvent` history are never hard-deleted**, satisfying FR-8.3's
+  "unless needed for audit trail" carve-out as a tombstone, not a true
+  delete. **The exact "2 working days" rule used**: calendar days minus
+  Saturday/Sunday, with **no public holiday calendar modelled** — the SRS
+  does not specify one, and a DISCOM holiday calendar varies by state, so
+  hard-coding one would be its own silent, undocumented assumption; this
+  choice is recorded in `lib/pii-deletion.ts`'s own comment and
+  unit-tested in `tests/pii-deletion.test.ts` (including a case that spans a
+  weekend). **Not exercised against a live Redis in this sandbox** — the
+  deadline is still persisted on the row regardless, so a manual or retried
+  enqueue can still meet it even if the live job never ran here.
+- `lib/generic-workflow-service.ts` + `app/api/experts/[id]/action/route.ts`:
+  the same Admin -> Reviewer -> Approver workflow as FR-4 (FR-8.4). An edit
+  applied while the profile is already `PUBLISHED` sets `underUpdate: true`
+  automatically (cleared on the next `publish`), so `app/experts/page.tsx`
+  can show "under update" (FR-8.6) — logic unit-tested indirectly via
+  `redactExpertProfileForViewer`'s `underUpdate` pass-through test, and
+  directly exercisable via the route's own `underUpdate` assignment.
+- `app/experts/page.tsx`: member-only Experts module page, filterable by
+  present organisation (`?organisation=` query param, case-insensitive
+  substring match) so a Discom can find its recommended contacts per
+  expertise area; a non-Discom expert is simply listed under whatever
+  organisation name Admin entered — "Other organisations/specific name if
+  known" (FR-8.5) is realised as "type any organisation name into the same
+  filter box", not a separate UI concept, since the underlying data model
+  has no Discom/non-Discom split beyond the existing `isDiscomOrganisation`
+  flag (which is shown, not filtered on, to keep the filter a single text
+  box rather than two).
+- `app/go-to-discom-partner/page.tsx` + `app/admin/member-website-links/page.tsx`
+  + `app/api/go-to-discom-partner/website-links/**`: direct website link to
+  every member Discom + every other member organisation, Admin-maintained
+  via immediate CRUD on the existing `MemberWebsiteLink` model (FR-8.7). This
+  list deliberately has **no FR-4-style review workflow** — the SRS does not
+  ask for one on this specific directory (unlike the two "listing" content
+  types elsewhere in FR-7/FR-8), and a maintained link directory is
+  operationally a directory, not reviewed content; documented here as a
+  deliberate scope boundary rather than a silent omission.
+- `app/admin/discom-work-listings/new/page.tsx` +
+  `app/api/go-to-discom-partner/work-listings/**` (+ `/[id]/action`): Discom
+  name (via a real `organisationId` FK — see the new
+  `app/api/admin/organisations/route.ts` helper listing endpoint this needed
+  and didn't exist before), area of work (research/pilot/deployment/other),
+  work title, point-of-contact email (Appendix E), Admin-entered (FR-8.9),
+  routed through the same generalised Admin -> Reviewer -> Approver workflow
+  as everything else in this phase (FR-8.10).
+- FR-8.5/FR-8.8 member-only gating — see the shared cross-cutting section
+  below.
+
+### FR-9 AIDA Endorsed Designation — what's built
+
+- `lib/aida-endorsement.ts`: `assertCanConfirmAidaEndorsed` (Approver only)
+  and `assertCanFlagAidaEndorsedCandidate` (Reviewer or Admin, per FR-2.4's
+  existing Admin/Reviewer equivalence) are explicit, testable chokepoints —
+  wired into `app/api/content/[id]/approver-action/route.ts` (before setting
+  `aidaEndorsed: true`) and `app/api/content/[id]/reviewer-action/route.ts`
+  (before setting `aidaEndorsedCandidate`) respectively, on top of (not
+  instead of) those routes' existing role guards, so the authorization rule
+  is testable in isolation rather than only implicit in "this route already
+  requires APPROVER". Unit-tested in `tests/aida-endorsement.test.ts`.
+- FR-9.1: the Approver queue's existing "Apply AIDA Endorsed tag on publish"
+  checkbox (built in Phase 2) is the deliberate, opt-in control this
+  requires — it was never a default, and Phase 2 already wired the boolean
+  through; this phase adds the explicit authorization chokepoint behind it
+  and the fixed-disclaimer badge in front of it (see FR-9.3 below).
+- FR-9.2: `app/reviewer/queue/page.tsx` gained a "Flag as AIDA Endorsed
+  candidate" checkbox (sent as `aidaEndorsedCandidate` on `FORWARD`,
+  persisted via `lib/validation.ts#reviewerDecisionSchema`); the candidate
+  flag is purely advisory — `app/approver/queue/page.tsx` displays it (via
+  `<AidaEndorsedBadge candidate />`) but the Approver's own "Confirm AIDA
+  Endorsed" checkbox is entirely independent and defaults to unchecked
+  regardless of the candidate flag, so the Approver can always publish
+  without it.
+- `components/AidaEndorsedBadge.tsx`: one component, used from
+  `components/ContentItemCard.tsx`, `app/items/[id]/page.tsx` and
+  `app/approver/queue/page.tsx` (candidate variant), with the exact FR-9.3
+  disclaimer wording built into a `title` attribute and an expandable panel
+  — nowhere re-types the disclaimer text, so it cannot drift between views.
+  (The Gallery itself has no `aidaEndorsed` field in this phase's schema —
+  FR-9's designation lives on `ContentItem`; if a later phase extends AIDA
+  Endorsed to Gallery listings, this same badge component is the one to
+  reuse.)
+- `lib/system-config.ts#getAidaEndorsedCriteria/setAidaEndorsedCriteria`
+  (`SystemConfig['aida.endorsedCriteria']`) + `app/api/admin/system-config/aida-criteria/route.ts`:
+  ITPED-administrator-editable criteria guidance (FR-9.4), same
+  "guidance, not hard validation" rationale as FR-7.8's Gallery criteria —
+  see that section above. GET is reachable by Admin/Reviewer/Approver (a
+  dedicated `lib/rbac.ts#ROUTE_ROLE_GUARDS` entry ahead of the general
+  `/admin` Admin-only guard, since Reviewer/Approver need to read this
+  guidance too); PUT remains Admin-only.
+
+### The generalized workflow engine (why no duplication)
+
+`lib/workflow.ts`'s transition graph (`GRAPH`/`TRANSITION_ACTORS`,
+`transition()`) was already generic over `WorkflowState` + a
+`WorkflowActor` string — it has no compile-time dependency on `ContentItem`
+at all. Only `lib/content-workflow-service.ts#applyTransition` was
+hard-wired to `prisma.contentItem`. Rather than duplicate that one
+model-specific half three times (once per `TechnologyListing`/
+`ExpertProfile`/`DiscomWorkListing`), `lib/generic-workflow-service.ts#applyGenericTransition`
+reuses `lib/workflow.ts#transition` directly and only generalises the
+"update this Prisma model + write the matching polymorphic `WorkflowEvent`
+FK column" half via a small per-kind lookup table. This is exactly what
+FR-7.3/FR-8.4/FR-8.10 asked for ("the same ... workflow as FR-4") — one
+transition graph, three thin adapters, not three copies of the graph. It is
+unit-tested against a lightweight fake Prisma client in
+`tests/generic-workflow-service.test.ts` (no live DB), matching how every
+prior phase's pure-logic modules are tested, and specifically asserts the
+same `UnauthorizedTransitionError`/illegal-jump behaviour `tests/workflow.test.ts`
+already covers for `ContentItem`, now reused rather than re-proven
+separately per model.
+
+One asymmetry worth flagging: unlike `ContentItem` (whose first state
+transition is `DRAFT -> SUBMITTED` by the Member submitter), these three
+modules have no submitter distinct from Admin — Admin both creates the
+`DRAFT` and is the one who "forwards" it. Since the graph has no direct
+`DRAFT -> UNDER_REVIEW` edge (it mirrors FR-4's Member-submits-first shape),
+each `[id]/action` route chains the two legal hops
+(`DRAFT -> SUBMITTED -> UNDER_REVIEW`) in one Admin "forward" call rather
+than exposing a pointless separate "submit" step nobody else would ever
+call. This is implemented identically (and commented identically) in all
+three `[id]/action` routes.
+
+### Cross-cutting: member-only gating for FR-7/FR-8 (FR-7.9, FR-8.5, FR-8.8, FR-13.6)
+
+**The mechanism**: `lib/rbac.ts#ROUTE_ROLE_GUARDS` gained six new prefix
+entries — `/gallery`, `/experts`, `/go-to-discom-partner` (pages) and
+`/api/gallery`, `/api/experts`, `/api/go-to-discom-partner` (API) — each with
+`allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER']`. This is deliberately
+**not** a new bespoke concept: it is the exact same chokepoint every other
+role-gated prefix in this app already goes through (`middleware.ts` +
+`roleGuardForPath`), extended rather than duplicated, per the task brief.
+Because the allowed list is "every real `LoginType`", an anonymous request
+(no valid session at all) can never match it — `middleware.ts` redirects a
+page request to `/login` and 403s an API request, exactly like every other
+guarded prefix, before any handler under these six prefixes ever runs.
+`lib/member-only-gate.ts` adds `isMemberOnlyGateSatisfied()` /
+`requireMemberOrPrivileged()` as defense-in-depth for in-handler checks (and
+as the one place this rule is unit-testable without a live Next.js server +
+Postgres, neither of which exists in this sandbox) — every new route handler
+in this phase also calls `requestIdentity`/`optionalIdentity` itself and
+returns 403/404 for an anonymous or under-entitled caller, so the gate is
+enforced at two independent layers (middleware prefix + in-handler check),
+not one.
+
+**How this was tested** (no live server/DB in this sandbox, so this is the
+honest scope of "tested" here): `tests/member-only-gate.test.ts` asserts, for
+each of the six acceptance-criteria routes named in the task brief —
+gallery listing (`/gallery`), gallery detail (`/gallery/:id`), gallery
+file/stream (`/api/gallery/:id/files/:fileId`), experts list (`/experts`),
+expert detail (`/api/experts/:id`), go-to-discom-partner (`/go-to-discom-partner`)
+— that `lib/rbac.ts#roleGuardForPath` (the exact function `middleware.ts`
+calls) returns a guard whose `allowed` list is non-empty and covers every
+`LoginType`, meaning an identity-less (anonymous) request can never satisfy
+it; it additionally asserts all six prefix entries exist verbatim in
+`ROUTE_ROLE_GUARDS` with the identical four-role allow-list, so none of them
+can silently diverge from the others. Combined with every new GET/action
+route handler's own `requestIdentity`/`optionalIdentity` check (every one of
+which returns `403`/`404`, never the real data, for a null identity — visible
+by inspection in each route file listed above), this is as rigorous a
+confirmation as is possible without a running Postgres + HTTP server: the
+*logic* that decides "is this visitor entitled at all" is proven correct and
+exercised by a real unit test, and it is wired into every code path (prefix
+guard and in-handler check) that could possibly serve this content. The
+honest gap: there is no live end-to-end HTTP test in this sandbox that
+actually curls `/gallery/some-id` with no cookie and asserts a 307/403 over
+the wire — that is the natural first smoke test to run once
+`docker-compose.yml`'s stack (or any live deployment) is up, exactly the same
+caveat every prior phase has recorded for its own API routes.
+
+**Search/sitemap exclusion**: confirmed by inspection, not a new mechanism —
+`app/api/search/route.ts` and `lib/newly-added.ts` (FR-5/FR-6) only ever
+query `prisma.contentItem`/`prisma.$queryRaw` against `ContentItem`'s own
+table; `TechnologyListing`, `ExpertProfile` and `DiscomWorkListing` are
+different Prisma models entirely and are structurally unreachable from
+either code path — there was nothing to add an exclusion *to*. No sitemap
+exists yet in this codebase (confirmed via `app/sitemap.ts`/`app/sitemap.xml`
+absence); when one is built in a later phase, it must only ever enumerate
+`ContentItem` the same way search already does, and must never iterate
+`TechnologyListing`/`ExpertProfile`/`DiscomWorkListing` — flagged here for
+whoever builds it.
+
+### Explicitly stubbed / deferred (next engineer, please read)
+
+- **No dedicated admin/reviewer/approver queue UI for Gallery/Experts/Go-To
+  Discom Partner** — the `[id]/action` API routes fully implement the FR-7.3/
+  FR-8.4/FR-8.10 workflow (forward/return/reject/publish, financial-interest
+  gate, assignment), but there is no queue *page* like
+  `app/reviewer/queue/page.tsx` listing pending `TechnologyListing`/
+  `ExpertProfile`/`DiscomWorkListing` rows for a Reviewer/Approver to act on
+  through a UI — they're reachable today only by calling the API routes
+  directly (e.g. via the Admin "new" pages' own follow-up instructions, or a
+  REST client). Building three more queue pages following
+  `app/reviewer/queue/page.tsx`'s exact pattern is the natural next step;
+  flagged here rather than silently left out, the same way Phase 2 flagged
+  its own admin-page polish gap.
+- **No live Postgres/Redis/MinIO/ClamAV in this sandbox** (same caveat as
+  every prior phase) — the Gallery file upload/stream routes, the
+  consent-withdrawal BullMQ job, and every new Prisma call in this phase are
+  real code verified by `tsc --noEmit` and `next build`, not exercised
+  end-to-end.
+- **`next build` emits one new harmless warning**: `worker/jobs/expert-pii-deletion.ts`
+  pulls in `bullmq`'s optional `@valkey/valkey-glide` dependency (not
+  installed, and not needed — this app only uses BullMQ's Redis/ioredis
+  path) because `app/api/experts/[id]/consent-withdraw/route.ts` imports it
+  directly to enqueue the delayed job inline. Build still completes
+  successfully; this is a module-resolution warning, not an error, and
+  matches this app's existing tolerance for "optional infra not present in
+  this sandbox" warnings elsewhere.
+- **`DiscomWorkListing.areaOfWork`** is stored as a free-text-compatible
+  string (validated against a fixed `RESEARCH`/`PILOT`/`DEPLOYMENT`/`OTHER`
+  zod enum at the API boundary in `lib/validation.ts`, not a Prisma enum) —
+  the schema's pre-existing column was already a plain `String`, so this
+  phase kept it additive rather than migrating it to a new Prisma enum.
+- **No seeded fixtures** for manually exercising any of this phase's
+  workflows locally — same chicken-and-egg note every prior phase has
+  recorded for the missing `prisma/seed.ts`.
+- **Gallery qualifying criteria and AIDA Endorsed criteria are plain text
+  blobs**, not a structured checklist the System could validate against —
+  deliberate, per FR-7.8/FR-9.4's own framing (the decision stays human); a
+  future phase could add structure (e.g. a checklist of criteria items) on
+  top of the same `SystemConfig` keys without a schema change.
+
+### Tests
+
+`npm run test`: **145/145 passing** (the prior 112 plus 33 new —
+`tests/generic-workflow-service.test.ts`,
+`tests/gallery-financial-interest.test.ts`, `tests/expert-consent.test.ts`,
+`tests/pii-deletion.test.ts`, `tests/aida-endorsement.test.ts`,
+`tests/member-only-gate.test.ts`). `npx tsc --noEmit` is clean. `npx next
+build` completes successfully (one new harmless `bullmq` optional-dependency
+warning, see above — not an error, zero build failures). Every new GET route
+that reads Prisma/request state has `export const dynamic = 'force-dynamic'`,
+matching the established convention. As with every prior phase, the new API
+routes are not unit-tested directly (they need a live Postgres to be
+meaningful); the pure logic underneath them
+(`lib/generic-workflow-service.ts`, `lib/gallery-financial-interest.ts`,
+`lib/expert-consent.ts`, `lib/pii-deletion.ts`, `lib/aida-endorsement.ts`,
+`lib/member-only-gate.ts`) is fully unit-tested instead, matching this
+phase's brief.

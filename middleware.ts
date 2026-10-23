@@ -43,5 +43,13 @@ export const config = {
     '/api/reviewer/:path*',
     '/api/approver/:path*',
     '/api/content/:path*',
+    // FR-7.9/FR-8.5/FR-8.8/FR-13.6: member-only gate for Tech Gallery,
+    // Experts and Go-To Discom Partner (pages + API) — see lib/rbac.ts.
+    '/gallery/:path*',
+    '/experts/:path*',
+    '/go-to-discom-partner/:path*',
+    '/api/gallery/:path*',
+    '/api/experts/:path*',
+    '/api/go-to-discom-partner/:path*',
   ],
 };

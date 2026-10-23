@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import AidaEndorsedBadge from '@/components/AidaEndorsedBadge';
 
 interface QueueItem {
   id: string;
@@ -9,6 +10,7 @@ interface QueueItem {
   summary: string | null;
   sourceOrganisationName: string;
   state: string;
+  aidaEndorsedCandidate?: boolean;
 }
 
 // FR-4.4: Approver queue — confirm+publish (with/without AIDA Endorsed),
@@ -51,13 +53,17 @@ export default function ApproverQueuePage() {
             <h2 className="font-semibold">{item.title}</h2>
             <p className="text-sm text-slate-600">{item.summary}</p>
             <p className="text-xs text-slate-500">Source: {item.sourceOrganisationName}</p>
+            {item.aidaEndorsedCandidate && (
+              <p className="mt-1"><AidaEndorsedBadge candidate /></p>
+            )}
             <label className="mt-2 flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 checked={!!aidaEndorsed[item.id]}
                 onChange={(e) => setAidaEndorsed({ ...aidaEndorsed, [item.id]: e.target.checked })}
               />
-              Apply AIDA Endorsed tag on publish
+              Confirm AIDA Endorsed designation on publish (FR-9.1 — your decision alone; a
+              Reviewer&apos;s candidate flag above is advisory only, you may publish without it)
             </label>
             <textarea
               placeholder="Suggestions (shown if returned to Reviewer)"

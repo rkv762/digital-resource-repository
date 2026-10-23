@@ -10,6 +10,7 @@ interface QueueItem {
   sourceOrganisationName: string;
   rightsDeclaration: boolean;
   state: string;
+  aidaEndorsedCandidate?: boolean;
 }
 
 // FR-4.3: Reviewer queue (UNDER_REVIEW items assigned to this Reviewer).
@@ -17,6 +18,7 @@ interface QueueItem {
 export default function ReviewerQueuePage() {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [comments, setComments] = useState<Record<string, string>>({});
+  const [aidaCandidate, setAidaCandidate] = useState<Record<string, boolean>>({});
   const [message, setMessage] = useState<string | null>(null);
 
   async function refresh() {
@@ -33,7 +35,11 @@ export default function ReviewerQueuePage() {
     const res = await fetch(`/api/content/${id}/reviewer-action`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision, comment: comments[id] }),
+      body: JSON.stringify({
+        decision,
+        comment: comments[id],
+        ...(decision === 'FORWARD' ? { aidaEndorsedCandidate: !!aidaCandidate[id] } : {}),
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) setMessage(data.message ?? data.error ?? 'Action failed.');
@@ -56,6 +62,14 @@ export default function ReviewerQueuePage() {
             >
               Rights declaration (FR-3.9): {item.rightsDeclaration ? 'Confirmed by submitter' : 'NOT confirmed — do not forward'}
             </p>
+            <label className="mt-2 flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={!!aidaCandidate[item.id]}
+                onChange={(e) => setAidaCandidate({ ...aidaCandidate, [item.id]: e.target.checked })}
+              />
+              Flag as AIDA Endorsed candidate (FR-9.2 — advisory only; the Approver decides)
+            </label>
             <textarea
               placeholder="Written suggestions (shown on return)"
               className="mt-2 w-full rounded border border-slate-300 px-2 py-1 text-sm"

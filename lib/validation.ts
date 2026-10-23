@@ -133,6 +133,9 @@ export const reviewerDecisionSchema = z.object({
   decision: z.enum(['FORWARD', 'RETURN']),
   edit: contentMinorEditSchema.optional(),
   comment: z.string().trim().max(2000).optional(),
+  // FR-9.2: Reviewer may flag a candidate for AIDA Endorsed; only the
+  // Approver can confirm it (see approverDecisionSchema below).
+  aidaEndorsedCandidate: z.boolean().optional(),
 });
 
 export const approverDecisionSchema = z.object({
@@ -195,4 +198,85 @@ export const uploadPresignSchema = z.object({
   filename: z.string().trim().min(1).max(255),
   sizeBytes: z.number().int().positive(),
   mimeType: z.string().trim().min(1).max(255),
+});
+
+// ---------------------------------------------------------------------------
+// FR-7: Technology Demonstration Gallery — Admin enters on provider's behalf.
+// ---------------------------------------------------------------------------
+
+export const techListingCreateSchema = z.object({
+  solutionName: z.string().trim().min(2).max(255),
+  providerOrganisation: z.string().trim().min(2).max(255),
+  subjectArea: z.string().trim().min(2).max(150), // doubles as the FR-7.6 "category"
+  profileText: z.string().trim().min(10).max(5000), // provider's written profile
+  fieldDeploymentEvidence: z.string().trim().max(5000).optional(),
+  technicalValidationSummary: z.string().trim().max(5000).optional(),
+  feeTerms: z.string().trim().max(2000).optional(), // FR-7.4 paid-placement disclosure terms
+});
+
+export const techListingEditSchema = techListingCreateSchema.partial();
+
+export const techListingWorkflowActionSchema = z.object({
+  action: z.enum(['forward', 'return', 'reject', 'publish']),
+  comment: z.string().trim().max(2000).optional(),
+  edit: techListingEditSchema.optional(),
+});
+
+export const financialInterestDeclarationSchema = z.object({
+  // A deliberate, affirmative record — not a default-checked box (FR-7.7).
+  declared: z.literal(true, {
+    errorMap: () => ({ message: 'You must affirmatively record the "no financial interest" declaration.' }),
+  }),
+});
+
+// ---------------------------------------------------------------------------
+// FR-8: Experts and Go-To Discom Partner.
+// ---------------------------------------------------------------------------
+
+export const expertProfileCreateSchema = z.object({
+  name: z.string().trim().min(2).max(255),
+  presentOrganisation: z.string().trim().min(2).max(255),
+  isDiscomOrganisation: z.boolean().default(false),
+  yearsOfExperience: z.number().int().min(0).max(80),
+  email: z.string().email().max(255),
+  areasOfExpertise: z.array(z.string().trim().min(1).max(100)).min(1).max(20),
+  supportingCredentials: z.string().trim().max(2000).optional(),
+  // FR-8.2: Admin records which fields the expert consented to display.
+  consentFields: z
+    .array(z.enum(['name', 'presentOrganisation', 'yearsOfExperience', 'email', 'areasOfExpertise', 'supportingCredentials']))
+    .min(1),
+});
+
+export const expertProfileEditSchema = expertProfileCreateSchema.partial().extend({
+  underUpdate: z.boolean().optional(),
+});
+
+export const expertWorkflowActionSchema = z.object({
+  action: z.enum(['forward', 'return', 'reject', 'publish']),
+  comment: z.string().trim().max(2000).optional(),
+  edit: expertProfileEditSchema.optional(),
+});
+
+export const expertConsentWithdrawSchema = z.object({
+  confirm: z.literal(true),
+});
+
+export const discomWorkListingCreateSchema = z.object({
+  organisationId: z.string().min(1),
+  areaOfWork: z.enum(['RESEARCH', 'PILOT', 'DEPLOYMENT', 'OTHER']),
+  workTitle: z.string().trim().min(2).max(255),
+  pointOfContactEmail: z.string().email().max(255),
+});
+
+export const discomWorkListingEditSchema = discomWorkListingCreateSchema.partial();
+
+export const discomWorkListingWorkflowActionSchema = z.object({
+  action: z.enum(['forward', 'return', 'reject', 'publish']),
+  comment: z.string().trim().max(2000).optional(),
+  edit: discomWorkListingEditSchema.optional(),
+});
+
+export const memberWebsiteLinkSchema = z.object({
+  organisationName: z.string().trim().min(2).max(255),
+  websiteUrl: z.string().url().max(2048),
 });

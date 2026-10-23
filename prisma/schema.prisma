@@ -373,9 +373,24 @@ model ExpertProfile {
   consentFields      String[] // which fields the expert agreed to display (FR-8.2)
   consentRecordedAt  DateTime?
   consentWithdrawnAt DateTime?
+  // FR-8.3: withdrawal unpublishes immediately; this is the computed "2
+  // working days" deadline (lib/pii-deletion.ts#calculateWorkingDaysDeadline)
+  // at which the scheduled BullMQ job (worker/jobs/expert-pii-deletion.ts)
+  // nulls PII fields, keeping this row as an audit-trail-safe tombstone.
+  consentWithdrawalDeletionDueAt DateTime?
+  piiDeletedAt       DateTime? // set once the deletion job has run (tombstone marker)
 
   state              WorkflowState @default(DRAFT)
   underUpdate        Boolean  @default(false) // FR-8.6
+
+  // Same Admin -> Reviewer -> Approver workflow as FR-4 (FR-8.4). Plain scalar
+  // FKs (no @relation) to avoid multiplying User relation names across three
+  // new models — additive, intentionally lighter-weight than ContentItem's
+  // named relations; referential integrity for these is enforced at the
+  // application layer (lib/generic-workflow-service.ts) the same way the
+  // transition graph itself is enforced in code, not the DB.
+  designatedReviewerId String?
+  designatedApproverId String?
 
   workflowEvents     WorkflowEvent[]
   createdAt          DateTime @default(now())
@@ -397,6 +412,11 @@ model DiscomWorkListing {
   pointOfContactEmail String
 
   state          WorkflowState @default(DRAFT)
+  // Same Admin -> Reviewer -> Approver workflow as FR-4 (FR-8.10). See the
+  // comment on ExpertProfile above re: plain scalar FKs.
+  designatedReviewerId String?
+  designatedApproverId String?
+
   workflowEvents WorkflowEvent[]
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -428,6 +448,11 @@ model TechnologyListing {
   financialInterestDeclaredByApprover Boolean @default(false)
 
   state               WorkflowState @default(DRAFT)
+  // Same Admin -> Reviewer -> Approver workflow as FR-4 (FR-7.3). See the
+  // comment on ExpertProfile above re: plain scalar FKs.
+  designatedReviewerId String?
+  designatedApproverId String?
+
   files               ContentFile[]
   workflowEvents      WorkflowEvent[]
 

@@ -9,6 +9,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <a href="/admin/review-schedule">Review schedule</a>
         <a href="/admin/subcategories">Subcategories</a>
         <a href="/admin/search-synonyms">Search synonyms</a>
+        <a href="/admin/gallery/new">New Gallery entry</a>
+        <a href="/admin/experts/new">New Expert</a>
+        <a href="/admin/discom-work-listings/new">New Discom work listing</a>
+        <a href="/admin/member-website-links">Member website links</a>
         <a href="/admin/internal">Internal workspace</a>
       </nav>
       {children}

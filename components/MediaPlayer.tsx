@@ -17,6 +17,10 @@ export interface MediaPlayerProps {
   mimeType: string;
   originalName: string;
   previewPdfUrl?: string | null; // set once an Office-to-PDF conversion pipeline exists
+  // FR-7.5: the Gallery (TechnologyListing files) streams from
+  // /api/gallery/[id]/files/[fileId] rather than /api/items/[id]/stream — this
+  // lets the same player serve both without a ContentItem-specific URL baked in.
+  streamUrlOverride?: string;
 }
 
 const OFFICE_MIME_TYPES = new Set([
@@ -28,8 +32,8 @@ const OFFICE_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ]);
 
-export default function MediaPlayer({ itemId, mimeType, originalName, previewPdfUrl }: MediaPlayerProps) {
-  const streamUrl = `/api/items/${itemId}/stream`;
+export default function MediaPlayer({ itemId, mimeType, originalName, previewPdfUrl, streamUrlOverride }: MediaPlayerProps) {
+  const streamUrl = streamUrlOverride ?? `/api/items/${itemId}/stream`;
 
   if (mimeType === 'application/pdf') {
     return <iframe title={originalName} src={streamUrl} className="h-[80vh] w-full rounded border border-slate-200" />;
