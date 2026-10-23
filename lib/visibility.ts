@@ -89,3 +89,15 @@ export function canAccessRestrictedItem(viewer: Viewer, accessTier: AccessTier):
   // per-Discom restriction policy, if any, is FR-6/FR-13 territory.
   return viewer.loginType !== null;
 }
+
+/**
+ * FR-6.6/FR-13.5: the access tiers a given viewer's listings/search results
+ * may include at all (as opposed to canAccessRestrictedItem, which decides
+ * a single already-known item). An anonymous/public viewer must never even
+ * see a Restricted item's title in a listing; every search/browse/newly-
+ * added query in FR-5/FR-6 should filter `accessTier: { in: visibleAccessTiersFor(viewer) }`
+ * rather than re-deriving this list.
+ */
+export function visibleAccessTiersFor(viewer: Viewer): AccessTier[] {
+  return viewer.loginType !== null ? ['PUBLIC', 'RESTRICTED'] : ['PUBLIC'];
+}

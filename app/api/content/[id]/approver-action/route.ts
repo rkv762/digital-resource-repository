@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requestIdentity } from '@/lib/request-identity';
 import { approverDecisionSchema } from '@/lib/validation';
 import { applyTransition } from '@/lib/content-workflow-service';
-import { notifyInPortal } from '@/lib/notify';
+import { notifyInPortal, notifyMembersOfPublication } from '@/lib/notify';
 
 // FR-4.4: Approver confirms+publishes (with/without AIDA Endorsed), rejects,
 // or returns to Reviewer with suggestions — closing the loop to FR-4.3.
@@ -53,5 +53,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     },
   });
   await notifyInPortal({ userId: item.submittedById, eventType: 'CONTENT_APPROVED', payload: { contentItemId: item.id } });
+  // FR-6.5: notify every Member (digest by default, immediate for opted-in Members) only on the
+  // actual first publish, not on a re-publish after an FR-10.3 route-for-update — a republish
+  // already has publishedAt set, so datePosted (not this check) is what stays fixed either way.
+  if (!item.publishedAt) {
+    await notifyMembersOfPublication(item.id, item.title);
+  }
   return NextResponse.json({ item: updated });
 }

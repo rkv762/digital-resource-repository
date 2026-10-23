@@ -390,3 +390,250 @@ bug above). API routes are not unit-tested for the same reason as Phase 1
 on top of (`lib/workflow.ts`, `lib/edit-classifier.ts`,
 `lib/review-schedule.ts`, `lib/visibility.ts`, `lib/file-validation.ts`) is
 fully unit-tested instead, matching this phase's brief.
+
+## Phase 3 — FR-5 (Search & Discovery), FR-6 (Content Display, Notification & Ordering)
+
+### Schema changes made in this phase (additive only)
+
+- `ContentItem.searchText String?` (FR-5.3) — plain text extracted from the
+  born-digital file at upload time (`lib/text-extract.ts`, called from
+  `app/api/content/upload/complete/route.ts` right after the FR-3.11 scan
+  comes back `CLEAN`). Kept as its own column (not just folded straight into
+  the tsvector) so it can be re-extracted or backfilled later without
+  re-reading the source file from object storage.
+- `ContentItem.searchVector Unsupported("tsvector")?` (FR-5.3/5.5) — kept
+  current by a Postgres trigger (`content_item_search_vector_update`, in
+  `prisma/migrations/20261023120000_fr5_fr6_search/migration.sql`), weighted
+  title (A) > summary/source organisation (B) > extracted body text (C) so
+  metadata hits outrank buried body-text hits in `ts_rank`. Prisma's schema
+  DSL can declare the `tsvector` column type but not the trigger or the GIN
+  index, which is why this phase needed its first real migration SQL file —
+  see that file's header comment for why it's the *first* one (no
+  `prisma migrate dev` baseline has ever been run in this sandbox, same as
+  Phases 1-2 recorded).
+- `SearchSynonym` model (FR-5.4/5.6) — Admin-editable `term` + `synonyms[]`
+  rows, CRUD'd from `app/admin/search-synonyms/page.tsx` +
+  `app/api/admin/search-synonyms/**`. A real table rather than a
+  `SystemConfig` key because the task asked for real CRUD on it.
+- `User.notifyPerItem Boolean @default(false)` (FR-6.5) — Member opt-in to
+  per-item alerts instead of the daily digest; set from
+  `app/(member)/settings/page.tsx`. `User.alternateNotificationEmail`
+  (FR-6.8) already existed in the schema from before this phase — this
+  phase just builds the settings UI and wires it into the digest.
+
+### FR-5 Search & Discovery — what's built
+
+- **FR-5.1 faceted browsing** — `app/api/search/route.ts` accepts `module`,
+  `subcategoryId`, `dateFrom`/`dateTo` only; it has no parameter for
+  Functional Group, Access Tier or jurisdiction, and the visible `accessTier`
+  *set* for a given request comes solely from the new
+  `lib/visibility.ts#visibleAccessTiersFor` chokepoint (added to the existing
+  visibility module rather than re-deciding tier visibility in the route),
+  so a Restricted item never even appears in an anonymous visitor's results.
+- **FR-5.2/5.7 central + per-module search** — one route
+  (`app/api/search/route.ts`) serves both: FR-5.7 is the same query with
+  `?module=` pinned, deliberately kept as one code path per the task brief.
+  `app/search/page.tsx` (central) and `app/modules/[module]/page.tsx`
+  (per-module, FR-5.7 + FR-6.2's sort control) are the two UIs over it.
+- **FR-5.3 full-text search over document contents** — real: `pdf-parse`
+  (via its inner `lib/pdf-parse.js` module — the package's `index.js` has a
+  top-level debug block that misfires under Next.js's webpack bundling and
+  crashes `next build` trying to open a fixture PDF that isn't shipped;
+  importing the inner module sidesteps it, noted in `lib/text-extract.ts`)
+  and `mammoth` extract PDF/DOCX text at upload time into `searchText`,
+  indexed via the `searchVector` trigger above. XLS/XLSX/PPT/PPTX have no
+  lightweight pure-JS extractor wired in this phase — they still index on
+  metadata (title/summary/source org) via the same tsvector, just not on
+  body text; this is a documented gap, not a silent failure. OCR of scanned/
+  image-only PDFs is explicitly out of scope per FR-5.3 itself — an empty
+  extraction result is the correct, honest outcome, and nothing about the
+  architecture (a plain `searchText` column, populated once before the
+  trigger fires) precludes bolting an OCR step in later.
+- **FR-5.4 synonym recognition** — `lib/search-synonyms.ts#expandQueryTerms`
+  (unit-tested) matches the query against every `SearchSynonym` row's
+  `term`+`synonyms` group in both directions and returns every matched
+  phrase; `app/api/search/route.ts` ORs them together into the tsquery via
+  `lib/search-query.ts#buildTsQueryExpression` (also unit-tested). The admin
+  UI ships at `app/admin/search-synonyms/page.tsx`.
+- **FR-5.5 relevance ranking, duplicate detection, related items, analytics**:
+  - Relevance ranking: `ts_rank` over the weighted tsvector, selectable via
+    `?sort=MOST_RELEVANT` (falls back to date order with no query — nothing
+    to rank against — via `lib/search-query.ts#buildContentSortOrder`,
+    unit-tested).
+  - Duplicate/version detection: `lib/duplicate-detection.ts#
+    findDuplicateCandidates` (unit-tested) — exact `ContentFile.checksumSha256`
+    match, or same normalized title + source organisation + publication year
+    within 1. This is wired as a reusable function but **not yet called from
+    the submission/upload flow** to warn a submitter or Admin inline — the
+    task scoped the heuristic itself as the deliverable; surfacing it as an
+    actual warning in `app/(member)/submit/page.tsx` or the Admin queue is
+    the natural next step and is flagged here rather than silently skipped.
+  - Related-document suggestions: `app/api/items/[id]/route.ts` returns up
+    to 5 same-module+same-subcategory published items, ordered by recency —
+    a simple, honestly-documented heuristic (the schema has no "shared tags"
+    concept on `ContentItem` to rank by instead).
+  - Search analytics: every keyword search is logged to `SearchQueryLog`
+    (already existed), with zero-result queries distinguishable by
+    `resultCount: 0` — exactly FR-5.5's "logging of unmet queries".
+- **FR-5.6 reconfiguration without rebuild** — confirmed by composition, no
+  new mechanism needed: Subcategory CRUD already shipped in Phase 2, and
+  FR-5.4's synonym table is Admin-editable per above. Both are data changes.
+
+### FR-6 Content Display, Notification & Ordering — what's built
+
+- **FR-6.1 Newly Added** — `lib/newly-added.ts#getNewlyAddedItems` (last 7
+  days, `PUBLISHED`, top 2, newest first, filtered through
+  `visibleAccessTiersFor`), exercised via `app/api/newly-added/route.ts` +
+  a temporary `app/newly-added/page.tsx` since there is no home page yet to
+  mount it on (per the task brief). The real home page (a later phase)
+  should import `getNewlyAddedItems` directly rather than linking to this
+  temporary page.
+- **FR-6.2 default date order + sort control** — `lib/search-query.ts#
+  buildContentSortOrder` (unit-tested) is the single query-builder every
+  listing uses; `app/modules/[module]/page.tsx` exposes the Date/Most
+  Viewed/Most Relevant control over it.
+- **FR-6.3 item metadata display** — `components/ContentItemCard.tsx` (list
+  view) and `app/items/[id]/page.tsx` (detail view) both show date posted,
+  year of original publication, source organisation, the AIDA Endorsed tag
+  where set, and the submitter's summary.
+- **FR-6.4 download logging + visible count** — `app/api/items/[id]/
+  download/route.ts` atomically increments `ContentItem.downloadCount` via
+  Prisma's `increment`, logs every download to the existing `AuditEvent`
+  table (action `content.download`), and **de-duplicates a client retry**
+  within a 10-second window (same actor, or same IP for an anonymous
+  visitor) by checking for a very recent matching `AuditEvent` before
+  incrementing — documented in that route's comment as the "never
+  double-count a retry" heuristic the task asked for. The count itself is
+  rendered on both the card and the detail page.
+- **FR-6.5/FR-6.8 digest notification** — `lib/notify.ts#
+  notifyMembersOfPublication` runs on first publish
+  (`app/api/content/[id]/approver-action/route.ts`, guarded so a
+  FR-10.3 republish after route-for-update does not re-notify): every active
+  Member is partitioned (`lib/digest.ts#partitionRecipients`, unit-tested)
+  into immediate-send (their `notifyPerItem` opt-in, FR-6.5) or a `PENDING`
+  `EMAIL`/`CONTENT_PUBLISHED` `Notification` row per item for the batch
+  (everyone else). `worker/jobs/digest.ts` is a new BullMQ repeatable job
+  (daily at 07:00, registered in `worker/index.ts` alongside the existing
+  weekly link-check job) that groups every still-`PENDING` row by user
+  (`lib/digest.ts#groupPendingNotificationsByUser`, unit-tested) and sends
+  one email per user listing every item, to both the registered and (FR-6.8)
+  alternate address (`lib/digest.ts#recipientAddresses`, unit-tested),
+  marking rows `SENT` or leaving them for retry on `FAILED`. The Member
+  settings UI for both the opt-in and the alternate address is
+  `app/(member)/settings/page.tsx` + `app/api/settings/route.ts`.
+- **FR-6.6 in-browser rendering + access gating**:
+  - PDF and images: native `<iframe>`/`<img>` against the new streaming
+    route (`components/MediaPlayer.tsx`).
+  - MP4/MP3: embedded `<video>`/`<audio>`, pointed at
+    `app/api/items/[id]/stream/route.ts`, which redirects to a short-lived
+    presigned S3/MinIO GET URL (`lib/storage.ts#presignDownloadUrl`) —
+    S3/MinIO honour `Range` headers on a presigned GET natively, which is
+    what lets the player seek without downloading the whole file first; the
+    task brief explicitly allows a signed-URL approach as an alternative to
+    a streaming proxy route, and this is that path. **Not exercised against
+    a live MinIO in this sandbox** — same caveat as Phase 2's upload
+    pipeline.
+  - Office formats (DOC/DOCX/PPT/PPTX/XLS/XLSX): `MediaPlayer` has a real,
+    pluggable `previewPdfUrl` prop that renders exactly like a native PDF
+    once populated — but the actual Office-to-PDF conversion step
+    (LibreOffice/unoconv/a cloud conversion service) is **not built**: no
+    such service is available in this sandbox, and standing one up is
+    genuinely separate infrastructure, not a code gap. Until that pipeline
+    exists, the component shows "preview unavailable, download instead"
+    rather than crashing or faking a broken embed, exactly as the task
+    brief asked.
+  - SCORM 1.2/2004: `components/ScormPlayer.tsx` is a **real, minimal SCORM
+    RTE shim** — it implements the actual `API` (1.2) and `API_1484_11`
+    (2004) JavaScript objects a SCO discovers via `window.parent` (ADL's
+    standard algorithm), with `Initialize/GetValue/SetValue/Commit/
+    Terminate/GetLastError` etc. all genuinely functional, not stubs that
+    always return success. Per FR-6.6's own note ("because Member logins are
+    shared per Discom, SCORM playback need not record per-learner completion
+    or scores"), the CMI data model lives in `sessionStorage` for the
+    session only, not persisted server-side. What's **not built**: a
+    server-side unzip-and-serve step for the uploaded SCORM `.zip` so the
+    SCO's HTML actually has a URL to launch from — that needs a storage
+    location that can host arbitrary static files per package, which is its
+    own piece of infrastructure beyond this phase's scope. The component's
+    `launchUrl` prop is exactly the hook that step should fill in; until
+    then it shows a clear "not unpacked for in-browser launch" message
+    rather than an iframe pointed at nothing.
+  - Access gating: `lib/download-auth.ts#canDownloadOrStream` (unit-tested)
+    is the single chokepoint both the download and stream routes call — it
+    reuses `lib/visibility.ts#canAccessRestrictedItem` rather than
+    re-deciding the Public/Restricted rule, and additionally refuses
+    anything not `PUBLISHED` or whose file hasn't cleared the FR-3.11
+    malware scan.
+- **FR-6.7 useful/not-useful feedback** — `app/api/items/[id]/feedback/
+  route.ts` (POST for a Member, upserting into the existing `ItemFeedback`
+  model so a second submission updates rather than duplicates; GET
+  restricted to Admin/Reviewer/Approver) + a widget on
+  `app/items/[id]/page.tsx`. Feeds FR-11.3 later, unchanged from the
+  existing model — no new plumbing needed there.
+
+### A new identity-resolution helper, and why
+
+`lib/optional-identity.ts` is new: every route in this phase (`/api/search`,
+`/api/items/**`, `/api/newly-added`, `/api/settings`) must work for an
+anonymous visitor (FR-13.5) but behave differently once logged in (FR-3.3,
+FR-6.6), so none of them can sit behind `middleware.ts`'s
+`ROUTE_ROLE_GUARDS` the way Phase 2's `/api/content` routes do (that list is
+for routes that *require* a specific role — adding these there would 403 an
+anonymous request that is supposed to succeed). `optionalIdentity` resolves
+the session cookie directly against the DB (the same check `middleware.ts`
+does for guarded routes) and returns `null` instead of blocking when there
+is no session, rather than trusting the `x-drr-user-id`/`x-drr-login-type`
+headers `lib/request-identity.ts` reads (those are only safe to trust on a
+route middleware already gated).
+
+### Explicitly stubbed / deferred (next engineer, please read)
+
+- **No live Postgres in this sandbox** (same as every prior phase) — the
+  FR-5.3 tsvector/GIN/trigger migration, the raw-SQL `ts_rank` search query,
+  and every other new Prisma call in this phase are real code, verified by
+  `tsc --noEmit` and `next build`, but not exercised against an actual
+  database. `app/api/search/route.ts` fails closed with a 503 and an honest
+  message if the query throws (e.g. the migration hasn't been applied yet),
+  rather than silently returning wrong results.
+- **No live MinIO/S3** in this sandbox — the FR-6.6 streaming redirect
+  (`lib/storage.ts#presignDownloadUrl`) is real SDK code, not exercised
+  end-to-end, same caveat as Phase 2's upload pipeline.
+- **Office-to-PDF conversion** is not implemented (needs LibreOffice/unoconv
+  or a cloud service this sandbox doesn't have) — `MediaPlayer`'s
+  `previewPdfUrl` prop is the ready-to-fill pluggable hook.
+- **SCORM package unzip-and-serve** is not implemented — the RTE shim
+  (`components/ScormPlayer.tsx`) is real and complete; only the "get the
+  SCO's launch HTML a URL to load" step is missing, same kind of gap as
+  Office conversion above.
+- **XLS/XLSX/PPT/PPTX body-text extraction** is not wired (no lightweight
+  pure-JS extractor added for these formats this phase) — metadata still
+  indexes for these formats, just not file contents.
+- **Duplicate/version detection is not yet surfaced in the UI** —
+  `lib/duplicate-detection.ts` is built and unit-tested but not called from
+  the submission/admin-queue flow to actually warn anyone; it's the
+  ready-to-import building block, same pattern as prior phases.
+- **No admin UI to review `SearchQueryLog`'s zero-result queries** — the
+  logging itself (FR-5.5) is real and happening; a dashboard over it is a
+  natural FR-11 (Analytics/KPI) phase task, not built here.
+- **Member feedback has no rate limiting/edit history** — an upsert means a
+  Member's second submission silently replaces their first; this is a
+  reasonable minimum for FR-6.7 but has no audit trail of changed feedback.
+
+### Tests
+
+`npm run test`: **112/112 passing** (the prior 79 plus 33 new —
+`tests/search-synonyms.test.ts`, `tests/duplicate-detection.test.ts`,
+`tests/search-query.test.ts`, `tests/digest.test.ts`,
+`tests/download-auth.test.ts`). `npx tsc --noEmit` is clean. `npx next
+build` completes with zero errors (including a new, phase-specific fix:
+`pdf-parse`'s package entry point has to be imported via its inner
+`lib/pdf-parse.js` module rather than `pdf-parse` itself — see the FR-5.3
+section above — otherwise `next build` crashes trying to execute that
+package's debug-mode fixture read during static analysis). Every new GET
+route that reads Prisma/request state has `export const dynamic =
+'force-dynamic'`, matching the Phase 2 convention. As with every prior
+phase, API routes are not unit-tested directly (they need a live Postgres
+to be meaningful); the pure logic underneath them
+(`lib/search-synonyms.ts#expandQueryTerms`, `lib/search-query.ts`,
+`lib/duplicate-detection.ts`, `lib/digest.ts`, `lib/download-auth.ts`) is
+fully unit-tested instead.

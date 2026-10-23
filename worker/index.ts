@@ -3,11 +3,9 @@
 // exercised end-to-end in this sandbox (no Redis running here); the queue
 // and job logic are real and ready to run against docker-compose's redis.
 import { createLinkCheckWorker, scheduleWeeklyLinkCheck } from './jobs/link-check';
+import { createDigestWorker, scheduleDailyDigest } from './jobs/digest';
 
-async function main() {
-  await scheduleWeeklyLinkCheck();
-  const worker = createLinkCheckWorker();
-
+function wire(worker: import('bullmq').Worker) {
   worker.on('completed', (job, result) => {
     // eslint-disable-next-line no-console
     console.log(`[worker] ${job.name} completed:`, result);
@@ -16,9 +14,17 @@ async function main() {
     // eslint-disable-next-line no-console
     console.error(`[worker] ${job?.name} failed:`, err.message);
   });
+}
+
+async function main() {
+  await scheduleWeeklyLinkCheck();
+  await scheduleDailyDigest(); // FR-6.5
+
+  wire(createLinkCheckWorker());
+  wire(createDigestWorker());
 
   // eslint-disable-next-line no-console
-  console.log('[worker] external-link-check worker started, weekly schedule registered.');
+  console.log('[worker] external-link-check (weekly) and content-digest (daily, FR-6.5) workers started.');
 }
 
 main().catch((err) => {

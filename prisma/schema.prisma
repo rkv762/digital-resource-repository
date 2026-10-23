@@ -126,6 +126,7 @@ model User {
   passwordUpdatedAt DateTime @default(now())
 
   alternateNotificationEmail String? // FR-6.8
+  notifyPerItem    Boolean   @default(false) // FR-6.5: Member opt-in to per-item alerts instead of the daily digest
 
   sessions         Session[]
   submittedItems   ContentItem[]    @relation("SubmittedBy")
@@ -265,6 +266,20 @@ model ContentItem {
 
   downloadCount  Int           @default(0)
   viewCount      Int           @default(0)
+
+  // FR-5.3: plain text extracted from the born-digital file at upload/publish
+  // time (PDF via pdf-parse, DOCX via mammoth, plain fallback otherwise). Not
+  // populated for External Link items or scanned/OCR-only material (FR-5.3
+  // explicitly scopes OCR out). Kept as a plain column (rather than only a
+  // derived tsvector) so it can be re-indexed, diffed or re-extracted later
+  // without re-reading the source file, and so an OCR pipeline can later
+  // populate the same field without any schema change.
+  searchText     String?       @db.Text
+  // FR-5.3/FR-5.5: generated tsvector over title + summary + sourceOrganisationName
+  // + searchText, kept current by a DB trigger (see prisma/migrations — Prisma
+  // cannot express a trigger in the schema DSL) and queried with ts_rank for
+  // relevance ranking. GIN index added in the same raw-SQL migration.
+  searchVector   Unsupported("tsvector")?
 
   files          ContentFile[]
   workflowEvents WorkflowEvent[]
@@ -519,6 +534,21 @@ model AnonymousDownloadLog {
   createdAt DateTime @default(now())
 
   @@index([ipAddress, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Search synonyms (FR-5.4, FR-5.6) — Admin-extensible, no redeploy needed
+// ---------------------------------------------------------------------------
+
+model SearchSynonym {
+  id        String   @id @default(cuid())
+  // Canonical/lookup term, stored lowercase/trimmed (e.g. "at&c loss" or
+  // "aggregate technical and commercial loss" — either direction works,
+  // since lib/search-synonyms.ts expands symmetrically in both directions).
+  term      String   @unique
+  synonyms  String[] // every equivalent term/abbreviation/expansion
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 // ---------------------------------------------------------------------------

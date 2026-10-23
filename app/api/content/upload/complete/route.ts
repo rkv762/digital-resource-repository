@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { createHash } from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { requestIdentity } from '@/lib/request-identity';
 import { completeMultipartUpload, getObjectBuffer } from '@/lib/storage';
 import { scanBuffer, scanStatusFor } from '@/lib/malware-scan';
 import { notifyInPortal } from '@/lib/notify';
+import { extractTextFromFile } from '@/lib/text-extract';
 
 const completeSchema = z.object({
   fileId: z.string().min(1),
@@ -34,7 +36,23 @@ export async function POST(req: NextRequest) {
     const result = await scanBuffer(buffer, file.originalName);
     const scanStatus = scanStatusFor(result.outcome);
 
-    await prisma.contentFile.update({ where: { id: file.id }, data: { scanStatus, scannedAt: new Date() } });
+    // FR-5.5 duplicate/version detection relies on an exact checksum match;
+    // compute it here rather than trusting any client-supplied value.
+    const checksumSha256 = createHash('sha256').update(buffer).digest('hex');
+    await prisma.contentFile.update({
+      where: { id: file.id },
+      data: { scanStatus, scannedAt: new Date(), checksumSha256 },
+    });
+
+    // FR-5.3: extract body text for full-text indexing, best-effort — a
+    // failure here must never block the upload (see lib/text-extract.ts).
+    // Only clean files are indexed; an infected/quarantined one never should be.
+    if (scanStatus === 'CLEAN' && file.contentItem) {
+      const searchText = await extractTextFromFile(buffer, file.mimeType);
+      if (searchText) {
+        await prisma.contentItem.update({ where: { id: file.contentItem.id }, data: { searchText } });
+      }
+    }
 
     if (scanStatus === 'QUARANTINED' && file.contentItem) {
       await notifyInPortal({

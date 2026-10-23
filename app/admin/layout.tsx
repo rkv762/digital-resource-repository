@@ -8,6 +8,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <a href="/admin/queue">Content queue</a>
         <a href="/admin/review-schedule">Review schedule</a>
         <a href="/admin/subcategories">Subcategories</a>
+        <a href="/admin/search-synonyms">Search synonyms</a>
         <a href="/admin/internal">Internal workspace</a>
       </nav>
       {children}

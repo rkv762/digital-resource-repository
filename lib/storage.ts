@@ -102,6 +102,24 @@ export async function abortMultipartUpload(storageKey: string, uploadId: string)
   await client.send(new AbortMultipartUploadCommand({ Bucket: bucket(), Key: storageKey, UploadId: uploadId }));
 }
 
+/**
+ * FR-6.4/FR-6.6: a short-lived presigned GET URL for download or streaming.
+ * S3/MinIO honour Range headers on a presigned GET natively, so redirecting
+ * the browser straight to this URL is what gives MP4/MP3 "stream without a
+ * full download first" (FR-6.6) without this app having to proxy bytes
+ * itself — the task brief explicitly allows either a signed URL or a
+ * streaming proxy route; this is the signed-URL path.
+ */
+export async function presignDownloadUrl(storageKey: string, filename?: string) {
+  const client = s3Client();
+  const command = new GetObjectCommand({
+    Bucket: bucket(),
+    Key: storageKey,
+    ...(filename ? { ResponseContentDisposition: `inline; filename="${filename.replace(/"/g, '')}"` } : {}),
+  });
+  return getSignedUrl(client, command, { expiresIn: 600 });
+}
+
 /** Downloads an uploaded object so it can be handed to the malware scanner (FR-3.11). */
 export async function getObjectBuffer(storageKey: string): Promise<Buffer> {
   const client = s3Client();

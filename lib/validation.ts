@@ -171,6 +171,25 @@ export const fileLimitsSchema = z.object({
   MEDIA: z.number().int().positive().optional(),
 });
 
+// ---------------------------------------------------------------------------
+// FR-5 / FR-6: search synonyms, feedback, member settings
+// ---------------------------------------------------------------------------
+
+export const searchSynonymSchema = z.object({
+  term: z.string().trim().min(1).max(150),
+  synonyms: z.array(z.string().trim().min(1).max(150)).min(1).max(20),
+});
+
+export const itemFeedbackSchema = z.object({
+  useful: z.boolean(),
+  comment: z.string().trim().max(2000).optional(),
+});
+
+export const memberSettingsSchema = z.object({
+  alternateNotificationEmail: z.string().email().max(255).nullable().optional(),
+  notifyPerItem: z.boolean().optional(),
+});
+
 export const uploadPresignSchema = z.object({
   contentItemId: z.string().min(1),
   filename: z.string().trim().min(1).max(255),

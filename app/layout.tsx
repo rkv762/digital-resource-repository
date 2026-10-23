@@ -18,6 +18,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               Digital Resource Repository
             </a>
             <div className="flex gap-4 text-sm text-slate-600">
+              <a href="/search">Search</a>
+              <a href="/newly-added">Newly Added</a>
+              <a href="/settings">My settings</a>
               <a href="/register">Member Registration</a>
               <a href="/login">Login</a>
             </div>
