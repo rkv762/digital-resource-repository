@@ -64,5 +64,23 @@ describe('rbac permission matrix (FR-2.1, FR-2.4, FR-2.6)', () => {
     it('does not guard unrelated public paths', () => {
       expect(roleGuardForPath('/register')).toBeUndefined();
     });
+
+    // Regression test: middleware.ts strips a leading '/api' off the
+    // pathname before calling roleGuardForPath, so that e.g. '/admin' alone
+    // covers both '/admin/...' pages and '/api/admin/...' routes. A guard
+    // entry written WITH an explicit '/api/' prefix (as '/api/content' once
+    // was here) can therefore never match anything, and there was no bare
+    // '/content' entry to catch '/api/content' once stripped — every
+    // request to it silently fell through middleware with no identity
+    // headers set, and the route then rejected it as unauthenticated. See
+    // the '/content' entry's comment in lib/rbac.ts for the full story.
+    it('guards every /content API subpath via the bare /content entry (regression: the former /api/content entry was unreachable)', () => {
+      for (const apiPath of ['/api/content', '/api/content/upload/presign', '/api/content/abc123/submit', '/api/content/queue']) {
+        const guardPath = apiPath.slice('/api'.length);
+        const guard = roleGuardForPath(guardPath);
+        expect(guard, `expected a guard covering ${apiPath} (resolved to ${guardPath})`).toBeDefined();
+        expect(guard!.allowed.sort()).toEqual(['ADMIN', 'APPROVER', 'MEMBER', 'REVIEWER'].sort());
+      }
+    });
   });
 });

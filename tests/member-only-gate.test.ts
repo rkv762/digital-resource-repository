@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isMemberOnlyGateSatisfied } from '../lib/member-only-gate';
-import { ROUTE_ROLE_GUARDS, roleGuardForPath } from '../lib/rbac';
+import { roleGuardForPath } from '../lib/rbac';
 
 // FR-7.9/FR-8.5/FR-8.8/FR-13.6: no listing, detail, file/stream, search
 // result, count or sitemap entry from the Tech Gallery, Experts or Go-To
@@ -44,9 +44,17 @@ describe('member-only gate (FR-7.9, FR-8.5, FR-8.8, FR-13.6)', () => {
   });
 
   it('every member-only module prefix requires every login type (the gate is "any login", not role-specific)', () => {
-    for (const prefix of ['/gallery', '/experts', '/go-to-discom-partner', '/api/gallery', '/api/experts', '/api/go-to-discom-partner']) {
-      const guard = ROUTE_ROLE_GUARDS.find((g) => g.prefix === prefix);
-      expect(guard, `missing ROUTE_ROLE_GUARDS entry for ${prefix}`).toBeDefined();
+    // Resolved via the same '/api'-stripping middleware.ts applies (see the
+    // it.each block above) — NOT by looking for a literal '/api/gallery'
+    // entry in the array, which middleware.ts's stripping makes unreachable
+    // by construction (this exact mistake — an unreachable literal '/api/...'
+    // entry standing in for the one that's actually needed — was a real bug
+    // for '/content', which had no bare '/content' entry at all; see
+    // lib/rbac.ts's comment on the '/content' entry).
+    for (const path of ['/gallery', '/experts', '/go-to-discom-partner', '/api/gallery', '/api/experts', '/api/go-to-discom-partner']) {
+      const guardPath = path.startsWith('/api/') ? path.slice('/api'.length) : path;
+      const guard = roleGuardForPath(guardPath);
+      expect(guard, `missing ROUTE_ROLE_GUARDS entry covering ${path} (resolved to ${guardPath})`).toBeDefined();
       expect(guard!.allowed.sort()).toEqual(['ADMIN', 'APPROVER', 'MEMBER', 'REVIEWER'].sort());
     }
   });

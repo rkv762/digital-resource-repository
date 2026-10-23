@@ -73,9 +73,11 @@ export const ROUTE_ROLE_GUARDS: Array<{ prefix: string; allowed: LoginType[] }> 
   // FR-12.2: role-based reporting view — Reviewer/Approver each see their own
   // RACI-scoped slice (lib/raci.ts), Admin sees everything; listed ahead of
   // the general '/admin' Admin-only guard below for the same reason as the
-  // two system-config exceptions above.
+  // two system-config exceptions above. No separate '/api/admin/audit-log'
+  // entry is needed (or reachable, per the '/content' comment further down)
+  // — '/api/admin/audit-log' strips to '/admin/audit-log', which this one
+  // already matches.
   { prefix: '/admin/audit-log', allowed: ['ADMIN', 'REVIEWER', 'APPROVER'] },
-  { prefix: '/api/admin/audit-log', allowed: ['ADMIN', 'REVIEWER', 'APPROVER'] },
   { prefix: '/admin', allowed: ['ADMIN'] },
   { prefix: '/reviewer', allowed: ['REVIEWER', 'ADMIN'] },
   { prefix: '/approver', allowed: ['APPROVER'] },
@@ -84,24 +86,30 @@ export const ROUTE_ROLE_GUARDS: Array<{ prefix: string; allowed: LoginType[] }> 
   // FR-3/FR-4/FR-10 content API: every login type has some legitimate action
   // here (Member submits/views own items, Admin/Reviewer/Approver drive the
   // workflow); each route handler narrows further by action.
-  { prefix: '/api/content', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
+  //
+  // IMPORTANT: middleware.ts strips the leading "/api" off an API pathname
+  // before calling roleGuardForPath, precisely so ONE prefix below (e.g.
+  // '/admin') covers both a page ('/admin/...') and its API routes
+  // ('/api/admin/...'). A prefix written here WITH an explicit '/api/' part
+  // (e.g. the former '/api/content' entry) can therefore never match
+  // anything — '/api/content' becomes '/content' before this list is ever
+  // consulted. This '/content' entry (no '/api') is the one that actually
+  // has to exist, since there's no bare '/content' *page* to have already
+  // supplied it the way '/gallery' etc. do below.
+  { prefix: '/content', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
   // FR-7.9/FR-8.5/FR-8.8/FR-13.6: the Tech Gallery, Experts and Go-To Discom
   // Partner modules are visible ONLY to authenticated Member and privileged
   // logins — never an anonymous visitor, including by guessing a direct URL
   // (listing, detail, file/stream, or API route). This is the single shared
-  // guard for every page and API route in all three modules: any login type
-  // satisfies it (that is exactly "Member and privileged logins"), and an
-  // anonymous request with no valid session is redirected/403'd the same way
-  // every other guarded prefix already is — no bespoke gate duplicated per
-  // route. See lib/member-only-gate.ts for the matching in-handler check
-  // (defense in depth for server components that don't go through
-  // middleware, and for documentation/tests).
+  // guard for every page and its API routes in all three modules (the same
+  // '/api'-stripping as the '/content' entry above means '/gallery' alone
+  // already covers '/api/gallery/...' too — no separate '/api/gallery'
+  // entry needed or reachable). See lib/member-only-gate.ts for the
+  // matching in-handler check (defense in depth for server components that
+  // don't go through middleware, and for documentation/tests).
   { prefix: '/gallery', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
   { prefix: '/experts', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
   { prefix: '/go-to-discom-partner', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
-  { prefix: '/api/gallery', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
-  { prefix: '/api/experts', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
-  { prefix: '/api/go-to-discom-partner', allowed: ['MEMBER', 'ADMIN', 'REVIEWER', 'APPROVER'] },
 ];
 
 export function roleGuardForPath(pathname: string) {
