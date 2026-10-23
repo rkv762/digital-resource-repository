@@ -47,6 +47,19 @@ services:
     # docker-compose.prod.yml / docs/deployment-runbook.md) — this app's
     # code doesn't care which layer satisfies the browser, only that one does.
     command: server -dir=/data -s3 -s3.port=4566 -s3.allowedOrigins=* -ip.bind=0.0.0.0
+    environment:
+      # SeaweedFS's fallback identity (used when no -s3.config/filer identity
+      # config exists) — without this, a PRESIGNED (signed) request using
+      # these credentials is silently rejected as an unrecognized identity,
+      # even though SeaweedFS allows plain ANONYMOUS (unsigned) requests by
+      # default. That silent rejection is exactly what broke every upload:
+      # the browser's PUT got a non-2xx response that nothing checked (no
+      # client-side res.ok check), so it looked like success until the
+      # app's own GetObject call afterwards failed with "key does not
+      # exist" — the file was never actually stored. Must match
+      # S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY in .env.example exactly.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
     ports: ["4566:4566"]
     volumes:
       - s3data:/data
