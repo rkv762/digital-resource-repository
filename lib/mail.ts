@@ -9,10 +9,17 @@ let transporter: nodemailer.Transporter | undefined;
 
 function getTransporter() {
   if (!transporter) {
+    // Local dev (MailHog) takes no auth; a real provider (e.g. Resend's
+    // SMTP relay — smtp.resend.com, user "resend", password is the API
+    // key) needs it, so only attach `auth` when credentials are actually
+    // configured rather than sending an auth attempt MailHog doesn't want.
+    const user = process.env.SMTP_USER;
+    const pass = process.env.SMTP_PASS;
     transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST ?? 'localhost',
       port: Number(process.env.SMTP_PORT ?? 1025),
-      secure: false,
+      secure: process.env.SMTP_SECURE === 'true',
+      ...(user && pass ? { auth: { user, pass } } : {}),
     });
   }
   return transporter;
