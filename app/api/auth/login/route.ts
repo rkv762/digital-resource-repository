@@ -7,6 +7,7 @@ import { mfaRequiredForLoginType, generateEmailOtp } from '@/lib/mfa';
 import { sendMfaCodeEmail } from '@/lib/mail';
 import { recordAuditEvent } from '@/lib/audit';
 import { createSession, SESSION_COOKIE, DEVICE_COOKIE } from '@/lib/session';
+import { authRateLimitBuckets, checkRateLimit, recordRateLimitAttempt } from '@/lib/rate-limit';
 
 const MFA_CODE_TTL_MINUTES = 10;
 
@@ -21,6 +22,16 @@ export async function POST(req: NextRequest) {
   }
   const { userId, password, deviceId } = parsed.data;
   const ipAddress = req.headers.get('x-forwarded-for') ?? undefined;
+
+  // SRS 5.3: general IP+account rate limit, on top of (not instead of)
+  // FR-1.7's per-account lockout below — this one also blunts an attacker
+  // rotating through many different account ids from one IP.
+  const buckets = authRateLimitBuckets('login', ipAddress, userId);
+  const rateLimit = await checkRateLimit(buckets);
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: 'too-many-requests' }, { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } });
+  }
+  await recordRateLimitAttempt(buckets);
 
   const user = await prisma.user.findUnique({ where: { userId } });
   if (!user) {

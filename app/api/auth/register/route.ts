@@ -7,10 +7,23 @@ import { hashPassword } from '@/lib/crypto';
 import { emailMatchesDomain, extractEmailDomain } from '@/lib/discom';
 import { sendRegistrationPendingEmail } from '@/lib/mail';
 import { recordAuditEvent } from '@/lib/audit';
+import { authRateLimitBuckets, checkRateLimit, recordRateLimitAttempt } from '@/lib/rate-limit';
 
 // FR-1.1/1.2/1.3/1.6: Member self-registration, CAPTCHA-protected, matched
 // against the recognised-Discom master list, queued for Admin verification.
 export async function POST(req: NextRequest) {
+  const ipAddress = req.headers.get('x-forwarded-for') ?? undefined;
+
+  // SRS 5.3: IP-based rate limit on registration, on top of (not instead of)
+  // FR-1.2's CAPTCHA — CAPTCHA alone doesn't stop a slow, low-volume scripted
+  // attempt from probing many Discom-domain combinations over time.
+  const buckets = authRateLimitBuckets('register', ipAddress);
+  const rateLimit = await checkRateLimit(buckets);
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: 'too-many-requests' }, { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } });
+  }
+  await recordRateLimitAttempt(buckets);
+
   const body = await req.json().catch(() => null);
   const parsed = registerSchema.safeParse(body);
   if (!parsed.success) {

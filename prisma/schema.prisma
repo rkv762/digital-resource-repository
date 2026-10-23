@@ -562,6 +562,23 @@ model AnonymousDownloadLog {
 }
 
 // ---------------------------------------------------------------------------
+// General auth-endpoint rate limiting (SRS 5.3) — brute-force/enumeration
+// defence on login/register/reset-password, distinct from AnonymousDownloadLog
+// (FR-13.7, download-specific) and from User.failedLoginCount/lockedUntil
+// (FR-1.7, per-account password-failure lock). `bucket` encodes both the
+// endpoint and the key (IP or account), e.g. "login:ip:1.2.3.4" — see
+// lib/rate-limit.ts.
+// ---------------------------------------------------------------------------
+
+model AuthRateLimitLog {
+  id        String   @id @default(cuid())
+  bucket    String
+  createdAt DateTime @default(now())
+
+  @@index([bucket, createdAt])
+}
+
+// ---------------------------------------------------------------------------
 // Search synonyms (FR-5.4, FR-5.6) — Admin-extensible, no redeploy needed
 // ---------------------------------------------------------------------------
 
