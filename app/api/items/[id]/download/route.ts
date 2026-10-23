@@ -68,13 +68,27 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     orderBy: { createdAt: 'desc' },
   });
 
+  // FR-13.7's rate limit must count every anonymous REQUEST that reaches
+  // this point, not just the ones that go on to bump the visible download
+  // count below — confirmed as a real bug via a live E2E test: a script
+  // hitting the same item faster than the 10-second dedupe window below
+  // collapsed 51 rapid requests into a single AnonymousDownloadLog row (every
+  // request after the first kept matching the SAME not-yet-expired
+  // recentDuplicate), so the CAPTCHA gate never triggered no matter how many
+  // requests it made — exactly the scraping pattern FR-13.7 exists to deter.
+  // Logging here, unconditionally and before the dedupe check runs, decouples
+  // "don't inflate the public counter from a network retry" (the dedupe's
+  // actual job, still scoped to the increment/audit-event below) from "don't
+  // let a client make unlimited requests" (the rate limit's job).
+  if (!identity) {
+    await recordAnonymousDownload(ipAddress ?? 'unknown', item.id);
+  }
+
   if (!recentDuplicate) {
     // FR-13.8: an anonymous download counts toward the item's download count
-    // the same as a Member's (no special-casing the increment itself), but
-    // is additionally logged to AnonymousDownloadLog — both for the FR-13.7
-    // rate limit above and so the FR-11/FR-13.8 KPI dashboard can report
-    // public vs. Member download activity separately (actorId null vs set on
-    // the AuditEvent row below is the other half of that split).
+    // the same as a Member's (no special-casing the increment itself), and
+    // is split out from Member downloads in the FR-11/FR-13.8 KPI dashboard
+    // via actorId null vs set on the AuditEvent row below.
     await prisma.contentItem.update({ where: { id: item.id }, data: { downloadCount: { increment: 1 } } });
     await recordAuditEvent({
       actorId: identity?.userId ?? null,
@@ -84,9 +98,6 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       result: 'SUCCESS',
       ipAddress: ipAddress ?? undefined,
     });
-    if (!identity) {
-      await recordAnonymousDownload(ipAddress ?? 'unknown', item.id);
-    }
   }
 
   try {
