@@ -27,7 +27,18 @@ export async function createSession(params: {
       where: { userId, deviceId, revokedAt: null, expiresAt: { gt: new Date() } },
     });
 
-    if (!existingForDevice) {
+    if (existingForDevice) {
+      // Re-authenticating on a device that already holds an active session
+      // (re-login, token refresh, a second tab) must not count as a NEW
+      // device against the FR-2.3 five-device cap, and must not leave the
+      // old row dangling as a phantom "still active" session either — both
+      // of those previously let repeated logins from one browser silently
+      // accumulate session rows until the cap falsely tripped.
+      await prisma.session.update({
+        where: { id: existingForDevice.id },
+        data: { revokedAt: new Date() },
+      });
+    } else {
       const otherActive = await prisma.session.findMany({
         where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
         select: { id: true, issuedAt: true },
