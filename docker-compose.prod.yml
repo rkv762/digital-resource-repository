@@ -1,0 +1,145 @@
+# Production-shaped deployment baseline (SRS 5.8: "infrastructure
+# configuration", handed over under the escrow arrangement in SRS 5.6).
+#
+# What this is NOT: a specific cloud vendor's template (Terraform/CloudFormation/
+# a managed-Kubernetes manifest). SRS 2.4 asks for hosting "in India on a
+# professionally managed data centre or cloud environment," preferring a
+# MeitY-empanelled cloud provider or a Tier III data centre, and SRS 2.5/5.6
+# explicitly forbid depending on a named proprietary portal product and
+# require data formats/backups/configuration that are NOT tied to one
+# provider (to keep the planned future migration to an ITPED in-house data
+# centre, SRS 2.4, straightforward). This compose file is exactly that: a
+# portable, open-source, non-proprietary baseline that runs identically on
+# any VM or managed-container host an empanelled Indian provider offers, or
+# on an in-house data centre later, with no code change either way.
+#
+# What this IS: the same five services as docker-compose.yml (Postgres,
+# Redis, MinIO, ClamAV, the app + worker), shaped for a single-host or
+# small-cluster production deployment — real restart policies, resource
+# limits as a starting point, and no dev-only services (no MailHog — point
+# SMTP_HOST at a real relay; see .env.example and docs/deployment-runbook.md).
+#
+# A TLS-terminating reverse proxy (nginx/Caddy/Traefik, or the cloud
+# provider's own managed load balancer) belongs IN FRONT of this stack —
+# deliberately not included here, since SRS 2.4's "HTTPS only" requirement
+# is normally met at exactly that layer (managed TLS certificates), not by
+# Next.js itself. See docs/deployment-runbook.md for where that proxy must
+# forward to (the `app` service's port 3000) and why
+# next.config.mjs's Strict-Transport-Security header is only meaningful once
+# that proxy is actually terminating real HTTPS in front of this stack.
+
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-drr}
+    volumes:
+      # SRS 5.3: "encrypt ... for restricted-tier and internal content, at
+      # rest" — this named volume must sit on an ENCRYPTED disk/volume at
+      # the hosting provider (see docs/security-review-checklist.md's
+      # encryption-at-rest section). docker-compose has no way to express
+      # "encrypt this volume" itself — that is a host/provider-level setting
+      # applied to whatever physical/cloud disk backs this volume.
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-drr}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 2g }
+    # SRS 5.3: "All data, including backups, shall be stored in India" — the
+    # VM/host this compose file runs on, and any managed backup target it is
+    # pointed at (see docs/deployment-runbook.md), must be an India region/
+    # data centre. Nothing in this file enforces that; it is a provisioning
+    # choice made when standing up the host.
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    volumes:
+      - redisdata:/data
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512m }
+
+  minio:
+    image: minio/minio:latest
+    restart: always
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:?set in .env}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:?set in .env}
+    volumes:
+      # Same at-rest encryption note as pgdata above. A production
+      # deployment on a real S3-compatible managed service (rather than
+      # self-hosted MinIO) should enable that provider's own server-side
+      # encryption instead — see docs/security-review-checklist.md.
+      - miniodata:/data
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1g }
+    # Not exposing MinIO's ports to the host network here — only the `app`
+    # and `worker` services need to reach it, over the compose-internal
+    # network. Expose 9001 (console) only over an operator VPN/SSH tunnel,
+    # never publicly.
+
+  clamav:
+    image: clamav/clamav:stable
+    restart: always
+    volumes:
+      - clamdata:/var/lib/clamav
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 2g } # ClamAV's virus-definition DB is memory-hungry
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      minio: { condition: service_started }
+      clamav: { condition: service_started }
+    env_file: .env
+    ports:
+      # Bind to localhost only; the reverse proxy (see header note above)
+      # terminates real HTTPS and forwards to this port.
+      - "127.0.0.1:3000:3000"
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 1g }
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: always
+    command: ["npm", "run", "worker"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    env_file: .env
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512m }
+    # worker/index.ts is a long-running Node process (BullMQ workers for the
+    # weekly link-check, daily digest, expert-PII-deletion and audit-
+    # retention jobs — see worker/index.ts and worker/jobs/*). `restart:
+    # always` is this file's process-manager story for Docker hosts; see
+    # docs/deployment-runbook.md for the equivalent systemd unit for a
+    # non-container deployment.
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  clamdata:
