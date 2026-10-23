@@ -18,7 +18,7 @@ that runbook.
 - **Postgres** — the system of record (`prisma/schema.prisma`).
 - **Redis** — BullMQ job queues only (no session/cache data lives here that
   isn't reconstructible).
-- **S3-compatible object storage** (LocalStack locally, a real managed
+- **S3-compatible object storage** (SeaweedFS locally, a real managed
   S3-compatible bucket in production) — uploaded files (`lib/storage.ts`).
 - **ClamAV** — malware scanning of every upload (`lib/malware-scan.ts`).
 
@@ -69,9 +69,9 @@ bucket setting or `PutBucketCors` API call). File uploads (FR-3.5/FR-3.12) and
 in-browser Gallery video streaming (FR-6.6/FR-7.5) both PUT/GET directly from the
 browser to a presigned URL on the bucket's own origin, not through this app's
 server — without CORS allowing the app's real domain, every upload fails exactly
-the way it does locally without `.devcontainer/localstack-init`'s bucket CORS
-config (see that script for the local-dev equivalent). Scope `AllowedOrigins` to
-the app's actual production domain here, not `*`.
+the way it does locally without `docker-compose.yml`'s `s3-init` service,
+which sets the local-dev equivalent of this. Scope `AllowedOrigins` to the
+app's actual production domain here, not `*`.
 
 ### Subsequent deploys
 
