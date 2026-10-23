@@ -26,7 +26,7 @@ export async function notifyInPortal(params: {
  * Member who opted into per-item alerts (`notifyPerItem`) gets an immediate
  * email now (to their registered address and, if set, the FR-6.8 alternate);
  * everyone else gets a PENDING EMAIL Notification row that
- * worker/jobs/digest.ts later batches into their next periodic digest. Not
+ * lib/jobs/daily-digest.ts later batches into their next periodic digest. Not
  * wired into FR-4's generic notifyInPortal above because this is a
  * repository-wide broadcast to every Member, not a single actor's workflow
  * notification.

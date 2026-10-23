@@ -1,7 +1,7 @@
 // FR-6.5: email notification of newly published content, batched into a
 // daily digest by default, with a Member opt-in (`User.notifyPerItem`) to
 // per-item alerts instead. Pure batching/grouping logic here, so it's unit
-// testable without a live DB/Redis; worker/jobs/digest.ts and lib/notify.ts
+// testable without a live DB; lib/jobs/daily-digest.ts and lib/notify.ts
 // do the actual Prisma/mail side-effects on top of these functions.
 
 export interface DigestRecipient {

@@ -6,7 +6,7 @@
 // place a future purge/archival job MUST consult before removing any
 // AuditEvent row, so "accidentally delete audit history early" fails loudly
 // rather than silently. No worker job in this codebase actually deletes
-// AuditEvent rows; worker/jobs/audit-retention.ts only reports how many rows
+// AuditEvent rows; lib/jobs/weekly-audit-retention-report.ts only reports how many rows
 // have crossed the 3-year mark and are eligible for archival to cold storage,
 // which is an operational decision outside this app's scope.
 

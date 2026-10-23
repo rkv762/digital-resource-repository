@@ -4,19 +4,22 @@ import { requestIdentity } from '@/lib/request-identity';
 import { expertConsentWithdrawSchema } from '@/lib/validation';
 import { recordAuditEvent } from '@/lib/audit';
 import { expertPiiDeletionDeadline } from '@/lib/pii-deletion';
-import { createExpertPiiDeletionQueue } from '@/worker/jobs/expert-pii-deletion';
 
 export const dynamic = 'force-dynamic';
 
 // FR-8.3: consent withdrawal, recorded by Admin at any time (on the
 // expert's instruction — out of band, the same way FR-8.1/8.2 consent
-// itself is Admin-recorded, not self-service). Two things happen
-// atomically: (1) the profile is hidden immediately — consentWithdrawnAt
-// set, which lib/expert-consent.ts treats as "no fields consented" and this
-// route's sibling GETs treat as "not found" for a Member; (2) a BullMQ
-// delayed job is scheduled for the FR-8.3 "2 working days" deadline
-// (lib/pii-deletion.ts) to null the PII fields, keeping the row itself (and
-// its WorkflowEvent history) as an audit-trail-safe tombstone.
+// itself is Admin-recorded, not self-service). Two things happen: (1) the
+// profile is hidden immediately — consentWithdrawnAt set, which
+// lib/expert-consent.ts treats as "no fields consented" and this route's
+// sibling GETs treat as "not found" for a Member; (2) the FR-8.3 "2 working
+// days" deadline (lib/pii-deletion.ts) is persisted on the row itself
+// (consentWithdrawalDeletionDueAt) — lib/jobs/expert-pii-deletion-sweep.ts,
+// run daily via app/api/cron/daily/route.ts, tombstones (nulls the PII
+// fields on) every profile whose deadline has passed, keeping the row and
+// its WorkflowEvent history as an audit-trail-safe tombstone. The deadline
+// being durable on the row (rather than a one-shot delayed job) means a
+// missed/delayed cron run can never cause this deadline to be missed.
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const identity = requestIdentity(req);
   if (!identity || identity.loginType !== 'ADMIN') {
@@ -36,21 +39,6 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     where: { id: profile.id },
     data: { consentWithdrawnAt: withdrawnAt, consentWithdrawalDeletionDueAt: deletionDueAt },
   });
-
-  try {
-    const queue = createExpertPiiDeletionQueue();
-    await queue.add(
-      'delete-pii',
-      { expertProfileId: profile.id },
-      { delay: Math.max(0, deletionDueAt.getTime() - withdrawnAt.getTime()), jobId: `expert-pii-deletion-${profile.id}` },
-    );
-    await queue.close();
-  } catch (err) {
-    // No live Redis in this sandbox (see docs/implementation-status.md) —
-    // the deadline is still persisted on the row either way, so a manual or
-    // retried enqueue can still meet it; fail loudly rather than silently.
-    console.error('[experts/consent-withdraw] could not enqueue PII deletion job:', err instanceof Error ? err.message : err);
-  }
 
   await recordAuditEvent({
     actorId: identity.userId,
