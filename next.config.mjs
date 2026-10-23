@@ -1,10 +1,82 @@
 /** @type {import('next').NextConfig} */
+
+// SRS 5.3 (Security, OWASP ASVS L2): baseline HTTP security headers applied
+// to every response. See docs/security-review-checklist.md for the full
+// ASVS mapping and what still needs a live pen test to verify.
+//
+// CSP notes (documented per the task brief rather than left implicit):
+// - This app ships no third-party scripts, fonts or CDN assets anywhere in
+//   app/components/lib (verified by inspection — Tailwind is compiled at
+//   build time into globals.css, not loaded from a CDN), so script-src and
+//   style-src can both be scoped to 'self' with no external origins at all.
+// - 'unsafe-inline' is kept ONLY on style-src, because Next.js's App Router
+//   itself injects inline <style> tags for its own streaming/error-overlay
+//   machinery in some configurations; there is no inline *script* anywhere
+//   in this app's own code, so script-src has no 'unsafe-inline' and no
+//   'unsafe-eval'. If a future phase adds next/script or an analytics
+//   snippet, this is the one place to extend script-src, not somewhere ad hoc.
+// - frame-src/frame-ancestors are both 'self', not 'none': FR-6.6's PDF/
+//   Office-preview iframes and the SCORM player's launch iframe
+//   (components/MediaPlayer.tsx, components/ScormPlayer.tsx) all point at
+//   this app's own routes (app/api/items/[id]/stream,
+//   app/api/gallery/[id]/files/[fileId], and — once built — the unpacked
+//   SCORM launch URL under this same origin), never a third-party origin.
+//   'self' is the correct, narrowest carve-out: it lets this app frame its
+//   own content for those players while still refusing to let ANY other
+//   site frame the DRR app itself (clickjacking defence), which is exactly
+//   what X-Frame-Options: SAMEORIGIN below also enforces as a legacy-browser
+//   fallback for the same rule.
+// - connect-src 'self' covers this app's own fetch() calls to its own API
+//   routes; no external API is called from the browser anywhere in this app.
+const CSP_DIRECTIVES = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "media-src 'self'",
+  "connect-src 'self'",
+  "frame-src 'self'",
+  "frame-ancestors 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  'upgrade-insecure-requests',
+].join('; ');
+
+const SECURITY_HEADERS = [
+  { key: 'Content-Security-Policy', value: CSP_DIRECTIVES },
+  // Legacy-browser fallback for frame-ancestors above — SAMEORIGIN, not DENY,
+  // for the identical SCORM/Office-preview same-origin-iframe reason.
+  { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  // No camera/mic/geolocation/payment feature anywhere in this app.
+  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' },
+  // SRS 2.4/4.4: HTTPS-only in production. This header is only meaningful
+  // when the app is actually served over HTTPS by a real TLS-terminating
+  // load balancer/reverse proxy in front of it (see
+  // docs/deployment-runbook.md) — it is a no-op, and harmless, over plain
+  // HTTP in local dev. Not forcing it off in dev because Next.js only sends
+  // response headers it's told to; the browser itself ignores HSTS on a
+  // non-HTTPS response.
+  { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+];
+
 const nextConfig = {
   reactStrictMode: true,
   experimental: {
     serverActions: {
       bodySizeLimit: '2mb',
     },
+  },
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: SECURITY_HEADERS,
+      },
+    ];
   },
 };
 
