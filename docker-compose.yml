@@ -37,18 +37,25 @@ services:
   s3:
     image: chrislusf/seaweedfs:latest
     restart: unless-stopped
-    command: server -dir=/data -s3 -s3.port=4566 -ip.bind=0.0.0.0
+    # -s3.allowedOrigins=* is SeaweedFS's global CORS fallback (applies
+    # server-wide, before any bucket even exists) — a browser PUT to a
+    # presigned upload URL always triggers a CORS preflight (unlike GET),
+    # and this is the most reliable way to satisfy it. The s3-init service
+    # below ALSO sets a per-bucket CORS policy via the standard S3 API as a
+    # second, redundant layer, since per-bucket config is what a real
+    # production S3-compatible provider will actually require (see
+    # docker-compose.prod.yml / docs/deployment-runbook.md) — this app's
+    # code doesn't care which layer satisfies the browser, only that one does.
+    command: server -dir=/data -s3 -s3.port=4566 -s3.allowedOrigins=* -ip.bind=0.0.0.0
     ports: ["4566:4566"]
     volumes:
       - s3data:/data
 
-  # One-time bucket + CORS setup, using AWS's own official CLI image (no
-  # third-party S3-tooling dependency). Runs on every `docker compose up`,
-  # waits for the S3 gateway to come up, then creates the bucket and sets a
-  # permissive dev-only CORS policy — without it, a browser PUT to a
-  # presigned upload URL is blocked before it reaches the S3 gateway at all
-  # (PUT always triggers a CORS preflight, unlike GET). Exits after running;
-  # harmless to see it listed as "exited (0)" in `docker compose ps`.
+  # One-time bucket + per-bucket CORS setup, using AWS's own official CLI
+  # image (no third-party S3-tooling dependency). Runs on every
+  # `docker compose up`, waits for the S3 gateway to come up, then creates
+  # the bucket and sets a permissive dev-only CORS policy. Exits after
+  # running; harmless to see it listed as "exited (0)" in `docker compose ps`.
   s3-init:
     image: amazon/aws-cli:latest
     depends_on: [s3]
