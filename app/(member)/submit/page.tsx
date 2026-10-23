@@ -64,7 +64,15 @@ export default function SubmitContentPage() {
 
     try {
       if (presign.mode === 'single') {
-        await fetch(presign.uploadUrl, { method: 'PUT', body: file });
+        const putRes = await fetch(presign.uploadUrl, { method: 'PUT', body: file });
+        if (!putRes.ok) {
+          // A non-2xx here (e.g. a rejected/unrecognized signature) must not
+          // be treated as success — fetch() only throws on a network-level
+          // failure, never on an HTTP error status, so this check is the
+          // only thing standing between "the object was never actually
+          // stored" and the user seeing a false "Submitted" message.
+          throw new Error(`Storage rejected the upload (HTTP ${putRes.status}).`);
+        }
       } else {
         // FR-3.12: resumable chunked upload — each part PUT directly to object storage.
         const partSize = Math.ceil(file.size / presign.parts.length);
@@ -73,26 +81,44 @@ export default function SubmitContentPage() {
           const start = (part.partNumber - 1) * partSize;
           const blob = file.slice(start, start + partSize);
           const res = await fetch(part.url, { method: 'PUT', body: blob });
+          if (!res.ok) {
+            throw new Error(`Storage rejected part ${part.partNumber} (HTTP ${res.status}).`);
+          }
           etags.push({ ETag: res.headers.get('ETag') ?? '', PartNumber: part.partNumber });
           setUploadProgress(Math.round((part.partNumber / presign.parts.length) * 100));
         }
-        await fetch('/api/content/upload/complete', {
+        const completeRes = await fetch('/api/content/upload/complete', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fileId: presign.fileId, parts: etags }),
         });
+        if (!completeRes.ok) {
+          const completeData = await completeRes.json().catch(() => ({}));
+          throw new Error(completeData.message ?? completeData.error ?? `Finalizing the upload failed (HTTP ${completeRes.status}).`);
+        }
       }
       if (presign.mode === 'single') {
-        await fetch('/api/content/upload/complete', {
+        const completeRes = await fetch('/api/content/upload/complete', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fileId: presign.fileId }),
         });
+        const completeData = await completeRes.json().catch(() => ({}));
+        if (!completeRes.ok) {
+          throw new Error(completeData.message ?? completeData.error ?? `Finalizing the upload failed (HTTP ${completeRes.status}).`);
+        }
+        if (completeData.scanStatus === 'QUARANTINED') {
+          // FR-3.11: a real quarantine result, surfaced immediately rather
+          // than only discovered later when someone tries to download it.
+          setMessage(`File uploaded but failed the malware scan and was quarantined (${completeData.scanDetail ?? 'no detail'}).`);
+          setUploadProgress(null);
+          return false;
+        }
       }
       setUploadProgress(100);
       return true;
-    } catch {
-      setMessage('Upload failed — object storage may be unavailable in this environment.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Upload failed — object storage may be unavailable in this environment.');
       setUploadProgress(null);
       return false;
     }
