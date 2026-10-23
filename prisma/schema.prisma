@@ -7,8 +7,16 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  // Runtime queries go through Supabase's transaction-mode pooler (port
+  // 6543) — required on Vercel, where every serverless invocation opens its
+  // own short-lived connection and a direct Postgres connection limit would
+  // be exhausted fast.
+  url       = env("DATABASE_URL")
+  // `prisma migrate`/`db push` need a real, non-pooled connection (DDL and
+  // prepared statements don't work reliably through pgbouncer's transaction
+  // mode) — Supabase's session-mode pooler on port 5432 serves that role.
+  directUrl = env("DIRECT_URL")
 }
 
 // ---------------------------------------------------------------------------

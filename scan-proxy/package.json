@@ -1,0 +1,16 @@
+{
+  "name": "drr-scan-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Authenticated HTTP wrapper around a local clamd, so Vercel (which cannot run a persistent ClamAV daemon itself) can reach it without clamd's own unauthenticated wire protocol ever touching the public internet.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "clamscan": "^2.4.0"
+  }
+}
