@@ -84,16 +84,23 @@ export async function GET(req: NextRequest) {
   // keeps the existing tiers-based condition (PUBLIC + RESTRICTED, in full).
   const accessCondition = isAnonymous
     ? Prisma.sql`("accessTier" = 'PUBLIC' OR ("accessTier" = 'RESTRICTED' AND "publicTeaser" = 'YES'))`
-    : Prisma.sql`"accessTier" IN (${Prisma.join(tiers)})`;
+    : Prisma.sql`"accessTier"::text IN (${Prisma.join(tiers)})`;
 
   const conditions: Prisma.Sql[] = [
     Prisma.sql`"state" = 'PUBLISHED'`,
     accessCondition,
   ];
   if (isAnonymous) {
-    conditions.push(Prisma.sql`"module" NOT IN (${Prisma.join(MEMBER_ONLY_CONTENT_MODULE_KEYS)})`);
+    // Postgres gives an untyped string LITERAL in the query text (e.g.
+    // 'PUBLISHED' above) an implicit cast to match an enum column, but a
+    // bound PARAMETER (this ${...} interpolation, sent over the wire as
+    // `text`) gets no such implicit cast against a custom enum type —
+    // "module" is "ModuleKey", not text, so this failed outright with
+    // "operator does not exist: ModuleKey <> text" until the column itself
+    // was cast to text for the comparison.
+    conditions.push(Prisma.sql`"module"::text NOT IN (${Prisma.join(MEMBER_ONLY_CONTENT_MODULE_KEYS)})`);
   }
-  if (moduleKey) conditions.push(Prisma.sql`"module" = ${moduleKey}`);
+  if (moduleKey) conditions.push(Prisma.sql`"module"::text = ${moduleKey}`);
   if (subcategoryId) conditions.push(Prisma.sql`"subcategoryId" = ${subcategoryId}`);
   if (dateFrom) conditions.push(Prisma.sql`"datePosted" >= ${new Date(dateFrom)}`);
   if (dateTo) conditions.push(Prisma.sql`"datePosted" <= ${new Date(dateTo)}`);
