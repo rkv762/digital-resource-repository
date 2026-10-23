@@ -1,18 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { Readable } from 'stream';
 import { prisma } from '@/lib/prisma';
 import { optionalIdentity } from '@/lib/optional-identity';
 import { canDownloadOrStream } from '@/lib/download-auth';
-import { presignDownloadUrl } from '@/lib/storage';
+import { getObjectForStream } from '@/lib/storage';
 
 export const dynamic = 'force-dynamic';
 
 // FR-6.6: MP4/MP3 (and the SCORM package zip, fetched by components/ScormPlayer.tsx)
-// stream via a redirect to a short-lived signed URL rather than this app
-// buffering the whole file — S3/MinIO serve Range requests on a presigned
-// GET natively, which is what lets a <video>/<audio> element seek without
-// downloading the full file first. Same RBAC gate as the download route,
-// but this path does NOT increment FR-6.4's download count — viewing in an
-// embedded player is not "a download" under FR-6.4/FR-6.6's distinction.
+// stream by PROXYING bytes from the object store through this same-origin
+// route (not redirecting the browser to the storage origin — see the long
+// comment on lib/storage.ts's getObjectForStream for the real, confirmed
+// bug that approach caused: a PDF rendered fine when downloaded directly
+// but came back "This content is blocked" when the identical presigned URL
+// was embedded in this page's own <iframe>). S3/MinIO's Range support is
+// forwarded through so a <video>/<audio> element can still seek without
+// this proxy buffering the whole file. Same RBAC gate as the download
+// route, but this path does NOT increment FR-6.4's download count —
+// viewing in an embedded player is not "a download" under FR-6.4/FR-6.6's
+// distinction.
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const identity = await optionalIdentity(req);
   const viewer = { loginType: identity?.loginType ?? null };
@@ -31,8 +37,21 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   }
 
   try {
-    const url = await presignDownloadUrl(file.storageKey, file.originalName);
-    return NextResponse.redirect(url);
+    const range = req.headers.get('range');
+    const object = await getObjectForStream(file.storageKey, range);
+    const headers = new Headers({
+      'Content-Type': object.contentType,
+      'Content-Disposition': `inline; filename="${file.originalName.replace(/"/g, '')}"`,
+      'Accept-Ranges': object.acceptRanges,
+      'Cache-Control': 'private, max-age=60',
+    });
+    if (object.contentLength != null) headers.set('Content-Length', String(object.contentLength));
+    if (object.contentRange) headers.set('Content-Range', object.contentRange);
+
+    return new NextResponse(Readable.toWeb(object.body) as unknown as ReadableStream, {
+      status: object.statusCode,
+      headers,
+    });
   } catch (err) {
     console.error('[stream] object storage unreachable:', err instanceof Error ? err.message : err);
     return NextResponse.json(

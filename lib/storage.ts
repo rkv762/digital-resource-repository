@@ -141,3 +141,44 @@ export async function getObjectBuffer(storageKey: string): Promise<Buffer> {
   const byteArray = await result.Body!.transformToByteArray();
   return Buffer.from(byteArray);
 }
+
+/**
+ * FR-6.6: fetch an object's bytes server-side so app/api/items/[id]/stream
+ * and app/api/gallery/[id]/files/[fileId] can proxy them same-origin,
+ * instead of redirecting the browser to the storage origin directly.
+ *
+ * The redirect-to-storage-origin approach (still used for the plain
+ * /download routes, where it's fine — a top-level navigation triggered by
+ * clicking a download link isn't subject to CSP's frame-src/img-src/
+ * media-src) breaks embedding the same URL in an <iframe>/<img>/<video> on
+ * this app's own page: browsers evaluate framing/embedding restrictions
+ * (CSP frame-src, and in practice stricter undocumented per-browser rules
+ * around framing a cross-origin PDF viewer) against the final redirect
+ * target's origin, not just this app's. That surfaced as a genuine bug —
+ * confirmed live against a real browser and a real SeaweedFS endpoint — as
+ * a PDF that downloaded correctly but rendered as "This content is
+ * blocked" inside the in-page viewer's <iframe>, even with the storage
+ * origin already allow-listed in every relevant CSP directive. Proxying
+ * the bytes through this same-origin route sidesteps the whole class of
+ * cross-origin-embedding restrictions rather than chasing each browser's
+ * specific rule.
+ *
+ * `range` is the incoming request's Range header (if any), forwarded to
+ * S3/MinIO's own Range support so a <video>/<audio> element can still seek
+ * without the proxy buffering the whole file — only the requested byte
+ * range is read from storage and forwarded.
+ */
+export async function getObjectForStream(storageKey: string, range?: string | null) {
+  const client = s3Client();
+  const result = await client.send(
+    new GetObjectCommand({ Bucket: bucket(), Key: storageKey, ...(range ? { Range: range } : {}) }),
+  );
+  return {
+    body: result.Body as import('stream').Readable,
+    contentType: result.ContentType ?? 'application/octet-stream',
+    contentLength: result.ContentLength,
+    contentRange: result.ContentRange,
+    acceptRanges: result.AcceptRanges ?? 'bytes',
+    statusCode: result.$metadata.httpStatusCode ?? (range ? 206 : 200),
+  };
+}
