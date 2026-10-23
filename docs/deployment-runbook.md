@@ -63,6 +63,16 @@ npm run start                  # or: docker compose -f docker-compose.prod.yml u
 npm run worker                 # as its own long-running process — see section 5
 ```
 
+Before first use, configure CORS on the production S3-compatible bucket (one-time,
+on the provider's side — AWS S3, DigitalOcean Spaces, etc. all expose this as a
+bucket setting or `PutBucketCors` API call). File uploads (FR-3.5/FR-3.12) and
+in-browser Gallery video streaming (FR-6.6/FR-7.5) both PUT/GET directly from the
+browser to a presigned URL on the bucket's own origin, not through this app's
+server — without CORS allowing the app's real domain, every upload fails exactly
+the way it does locally without `.devcontainer/localstack-init`'s bucket CORS
+config (see that script for the local-dev equivalent). Scope `AllowedOrigins` to
+the app's actual production domain here, not `*`.
+
 ### Subsequent deploys
 
 ```bash
