@@ -1,5 +1,3 @@
-version: "3.9"
-
 # Local development stack for the Digital Resource Repository.
 # Production deployment targets a MeitY-empanelled Indian cloud provider
 # or Tier III data centre (SRS Section 2.4) — see docs/deployment.md.
@@ -27,7 +25,9 @@ services:
     volumes: ["redisdata:/data"]
 
   minio:
-    image: minio/minio:latest
+    # Note: minio/minio on Docker Hub is no longer pullable anonymously
+    # (MinIO gated it in 2024); quay.io/minio/minio is their still-open mirror.
+    image: quay.io/minio/minio:latest
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -35,6 +35,19 @@ services:
       MINIO_ROOT_PASSWORD: drr_minio_password
     ports: ["9000:9000", "9001:9001"]
     volumes: ["miniodata:/data"]
+
+  # One-off bucket-creation helper. Not started by `docker compose up` (it has
+  # no healthy long-running process); invoke explicitly with
+  # `docker compose run --rm createbuckets`.
+  createbuckets:
+    image: quay.io/minio/mc:latest
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 drr_minio drr_minio_password &&
+      mc mb -p local/drr-content &&
+      exit 0
+      "
 
   clamav:
     image: clamav/clamav:stable

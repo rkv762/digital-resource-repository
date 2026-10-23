@@ -33,10 +33,7 @@ for i in $(seq 1 30); do
 done
 
 echo "Creating the drr-content bucket in MinIO (idempotent)..."
-docker compose exec -T minio sh -c '
-  mc alias set local http://localhost:9000 drr_minio drr_minio_password >/dev/null 2>&1 &&
-  mc mb local/drr-content 2>/dev/null || true
-' || echo "Could not auto-create the MinIO bucket — create 'drr-content' manually at http://localhost:9001 (drr_minio / drr_minio_password)."
+docker compose run --rm createbuckets || echo "Could not auto-create the MinIO bucket — create 'drr-content' manually at http://localhost:9001 (drr_minio / drr_minio_password)."
 
 echo ""
 echo "Setup complete. Next steps:"
