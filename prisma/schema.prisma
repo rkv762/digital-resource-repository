@@ -168,6 +168,35 @@ model RecognisedDiscom {
   createdAt           DateTime @default(now())
 }
 
+// Self-service password reset (FR-1.5): single-use, time-boxed token mailed
+// to the registered address. Not part of the original schema — added
+// additively in this phase because FR-1.5 cannot be implemented without it.
+model PasswordResetToken {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique // sha256 of the raw token; raw token never stored
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}
+
+// Email one-time codes for MFA (FR-2.8). TOTP secrets live on User.mfaSecret;
+// this table only holds short-lived email OTP challenges. Added additively
+// for the same reason as PasswordResetToken above.
+model MfaChallenge {
+  id         String   @id @default(cuid())
+  userId     String
+  codeHash   String   // sha256 of the 6-digit code
+  purpose    String   @default("LOGIN") // LOGIN | ENROLL
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, purpose])
+}
+
 // ---------------------------------------------------------------------------
 // Taxonomy configuration — admin-editable without redeploy (FR-3.10, FR-5.6)
 // ---------------------------------------------------------------------------

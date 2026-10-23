@@ -1,0 +1,93 @@
+'use client';
+
+import { FormEvent, useState } from 'react';
+
+// FR-1.1/1.2: Discom official email, desired User ID, complexity-checked
+// password, CAPTCHA token. The real CAPTCHA widget is wired in a later
+// phase; captchaToken is left blank here, which lib/captcha.ts treats as a
+// dev no-op whenever CAPTCHA_SECRET_KEY is unset (see docs/implementation-status.md).
+export default function RegisterPage() {
+  const [form, setForm] = useState({ organisationEmail: '', organisationName: '', userId: '', password: '' });
+  const [status, setStatus] = useState<'idle' | 'submitting' | 'done' | 'error'>('idle');
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setStatus('submitting');
+    setMessage(null);
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(form),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setStatus('done');
+      setMessage('Registration submitted. It is now queued for Admin verification; you will be emailed once activated.');
+    } else {
+      setStatus('error');
+      setMessage(Array.isArray(data.details) ? data.details.join(' ') : data.error ?? 'Registration failed.');
+    }
+  }
+
+  if (status === 'done') {
+    return <p className="rounded border border-green-200 bg-green-50 p-4 text-green-800">{message}</p>;
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="max-w-md space-y-4">
+      <h1 className="text-xl font-bold">Member Registration</h1>
+      <p className="text-sm text-slate-600">
+        For Discom officials only. One Member login is provisioned per Discom (FR-2.2); registrations are
+        verified by Admin against the recognised-Discom list before activation (FR-1.3).
+      </p>
+      <label className="block text-sm font-medium">
+        Discom official email
+        <input
+          type="email"
+          required
+          className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+          value={form.organisationEmail}
+          onChange={(e) => setForm({ ...form, organisationEmail: e.target.value })}
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        Discom name
+        <input
+          required
+          className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+          value={form.organisationName}
+          onChange={(e) => setForm({ ...form, organisationName: e.target.value })}
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        Desired User ID
+        <input
+          required
+          className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+          value={form.userId}
+          onChange={(e) => setForm({ ...form, userId: e.target.value })}
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        Password (min 12 characters, letters, numbers and symbols)
+        <input
+          type="password"
+          required
+          minLength={12}
+          className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+          value={form.password}
+          onChange={(e) => setForm({ ...form, password: e.target.value })}
+        />
+      </label>
+      {message && status === 'error' && <p className="text-sm text-red-600">{message}</p>}
+      <button
+        type="submit"
+        disabled={status === 'submitting'}
+        className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+      >
+        {status === 'submitting' ? 'Submitting…' : 'Submit registration'}
+      </button>
+    </form>
+  );
+}

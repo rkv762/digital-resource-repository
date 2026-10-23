@@ -1,0 +1,70 @@
+import nodemailer from 'nodemailer';
+
+// Mail stub (SMTP settings from env; MailHog locally per docker-compose.yml).
+// Delivery is real (nodemailer actually sends via SMTP_HOST/PORT) but no
+// transactional templates/branding are built yet — see
+// docs/implementation-status.md.
+
+let transporter: nodemailer.Transporter | undefined;
+
+function getTransporter() {
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST ?? 'localhost',
+      port: Number(process.env.SMTP_PORT ?? 1025),
+      secure: false,
+    });
+  }
+  return transporter;
+}
+
+export interface SendMailInput {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+}
+
+export async function sendMail({ to, subject, text, html }: SendMailInput): Promise<void> {
+  const from = process.env.SMTP_FROM ?? 'no-reply@drr.itped.example';
+  try {
+    await getTransporter().sendMail({ from, to, subject, text, html });
+  } catch (err) {
+    // Non-fatal: in this phase, mail delivery failure must not block
+    // registration/reset flows. A real deployment should queue retries
+    // (see worker/ in docker-compose.yml) — tracked in implementation-status.md.
+    console.error('[mail] send failed', { to, subject, err });
+  }
+}
+
+export async function sendRegistrationPendingEmail(to: string, userId: string) {
+  await sendMail({
+    to,
+    subject: 'Registration received — pending Admin verification',
+    text: `Thank you for registering as "${userId}" on the Digital Resource Repository for DISCOMs. Your request has been queued for Admin verification (FR-1.3). You will receive a separate email once your login is activated.`,
+  });
+}
+
+export async function sendRegistrationApprovedEmail(to: string, userId: string) {
+  await sendMail({
+    to,
+    subject: 'Your Member login has been activated',
+    text: `Your Member login "${userId}" has been verified and activated (FR-1.4). You may now sign in.`,
+  });
+}
+
+export async function sendPasswordResetEmail(to: string, resetUrl: string) {
+  await sendMail({
+    to,
+    subject: 'Password reset request',
+    text: `A password reset was requested for your account. Use this link within 1 hour: ${resetUrl}\nIf you did not request this, you can ignore this email.`,
+  });
+}
+
+export async function sendMfaCodeEmail(to: string, code: string) {
+  await sendMail({
+    to,
+    subject: 'Your one-time sign-in code',
+    text: `Your one-time code is ${code}. It expires in 10 minutes (FR-2.8).`,
+  });
+}
