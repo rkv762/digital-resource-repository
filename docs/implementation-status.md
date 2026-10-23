@@ -5,6 +5,84 @@ Running, honest record of what's real vs. stubbed. Updated per phase; read
 lives in your checkout) as the sources of truth — this file just tracks
 build state against FR ids.
 
+## Go-Live Readiness (SRS Section 8 acceptance criteria)
+
+This section is the single place a project owner can read to see, at a
+glance, exactly where this build stands against the SRS it was built from.
+Every bullet in SRS Section 8 ("Acceptance Criteria & Testing Requirements")
+is addressed below, marked as exactly one of:
+
+- **Implemented & unit-tested** — real code exists, and automated tests
+  (189 passing Vitest tests as of this phase) verify the logic without
+  needing a live environment.
+- **Implemented, needs live-environment verification** — real code exists
+  and has been verified with `tsc --noEmit`/`next build`, but can only be
+  proven correct end-to-end against a live Postgres/Redis/MinIO/ClamAV
+  stack and a real HTTP server, neither of which has ever existed in this
+  sandbox across any phase.
+- **Explicitly out of scope per SRS Section 7** — the SRS itself defers this.
+- **Requires external activity before go-live** — a pen test, accessibility
+  audit, load test or restore rehearsal that by its nature needs a live
+  environment, real assistive technology, or an independent third party,
+  and cannot be performed inside this sandbox at all.
+
+| # | SRS Section 8 criterion | Status | Evidence / reference |
+| - | --- | --- | --- |
+| 1 | Registration (FR-1) and RBAC for all four login types function correctly, tested end to end | Implemented, needs live-environment verification | `tests/password-policy.test.ts`, `tests/lockout.test.ts`, `tests/session-policy.test.ts`, `tests/rbac.test.ts` cover the pure logic; `app/api/auth/*` routes are real Prisma code never run against a live Postgres here |
+| 2 | Search returns correct results against representative test queries/personas | Implemented, needs live-environment verification | `tests/search-query.test.ts`, `tests/search-synonyms.test.ts` cover the query-building/synonym logic; the actual `ts_rank`/tsvector query (`app/api/search/route.ts`) has never run against a live Postgres with the FR-5.3 trigger migration applied |
+| 3 | Admin->Reviewer->Approver workflow with complete audit trail, tested for all 3 content types + a review-date change requiring countersignature | Implemented & unit-tested (logic) / needs live-environment verification (routes) | `tests/workflow.test.ts`, `tests/generic-workflow-service.test.ts` (the shared engine reused by ContentItem/TechnologyListing/ExpertProfile/DiscomWorkListing — FR-7.3/8.4/8.10), `tests/review-schedule.test.ts` (FR-4.7/10.1 countersignature gate) |
+| 4 | Access Tier/jurisdiction never rendered in any end-user/public view; Functional Group visible to logged-in Members, never to public, across all 3 content types | Implemented & unit-tested | `tests/visibility.test.ts`, `tests/get-public-view.test.ts` (14-case matrix) for `ContentItem`; `lib/expert-consent.ts`/`lib/member-only-gate.ts` + `tests/expert-consent.test.ts`/`tests/member-only-gate.test.ts` for Experts/Gallery/Go-To-Discom-Partner, which are member-only in their entirety (stricter than the ContentItem rule, by design — FR-7.9/8.5/8.8) |
+| 5 | Security review completed; backup/DR process tested | Requires external activity before go-live | `docs/security-review-checklist.md` (self-assessment + ASVS L2 mapping, explicitly not a substitute for the real pen test); `docs/deployment-runbook.md` section 7 (restore procedure written, but the restore rehearsal itself has not been run — no live Postgres/S3 exists in this sandbox to rehearse against) |
+| 6 | Load test demonstrates the 350-concurrent-session requirement + Gallery video load, signed off by ITPED | Requires external activity before go-live | `loadtest/k6-concurrent-sessions.js`, `loadtest/k6-gallery-streaming.js`, `docs/load-testing.md` — scripts written and reviewed this phase, **never executed** (no live stack, no k6 binary, no HTTPS endpoint in this sandbox) |
+| 7 | Minimum content threshold met at launch (>=60 items across 12 subcategories, >=5 experts, >=2 Gallery listings, >=2 Go-To Discom Partner listings) | Implemented, needs live-environment verification | `prisma/seed.ts` seeds exactly these minimums (5/subcategory x 12 = 60 ContentItems, 5 Expert profiles, 2 Gallery listings, 2 Go-To Discom Partner work listings); validated with `tsc --noEmit` and dry-reviewed field-by-field, but **never run against a live Postgres** |
+| 8 | Module-level and central search, External Link items, in-browser viewing work for every content type/access tier | Implemented, needs live-environment verification | `app/api/search/route.ts` (central+module search, one code path per Phase 3's own design note), `ContentItem.isExternalLink`/`externalUrl` (FR-3.8), `components/MediaPlayer.tsx`/`components/ScormPlayer.tsx` (FR-6.6) — all real code, not exercised against a live stack |
+| 9 | Malware scanning, MFA, password/session policy demonstrated; all critical/high OWASP ASVS L2 findings closed | Implemented & unit-tested (policy logic) / Requires external activity before go-live (the ASVS sweep itself) | `lib/malware-scan.ts` (confirmed this phase to be invoked on every upload path including Gallery's, `app/api/gallery/[id]/files/complete/route.ts`), `lib/mfa.ts`, `lib/password-policy.ts`/`lib/lockout.ts`/`lib/session-policy.ts` (all unit-tested); see `docs/security-review-checklist.md` for the full ASVS mapping and the explicit "requires external pen test" line |
+| 10 | WCAG 2.1 AA audit passed; availability monitoring configured against 99.5% | Requires external activity before go-live | `docs/accessibility-audit.md` records a real code-level pass (skip link, form-control labelling, status-message roles, contrast fixes) over the named components/pages this phase, but a full AA audit needs real screen-reader/keyboard testing not performable here; `docs/deployment-runbook.md` section 5 specifies the monitoring approach but no monitor has actually been stood up (no live deployment exists) |
+| 11 | All SRS 5.8 handover deliverables accepted by ITPED | Implemented, needs live-environment verification (i.e., needs ITPED's actual sign-off) | Every deliverable SRS 5.8 names now exists in this repository: source code + build/infra config (`Dockerfile`, `docker-compose.prod.yml`), `docs/deployment-runbook.md`, `docs/admin-manual.md`, `docs/user-guides.md`, `docs/data-portability-and-escrow.md` — "accepted by ITPED" is an organisational sign-off step this sandbox cannot itself perform |
+| 12 | Public view verified without login: Public items full+downloadable; Restricted items teaser-or-hidden correctly; no Restricted file/preview/download reachable by URL; Experts/Go-To-Discom-Partner/Gallery invisible and unreachable without login | Implemented & unit-tested | `tests/get-public-view.test.ts` (full tri-state matrix), `tests/fr13-search-exclusion.test.ts`, `tests/member-only-gate.test.ts`, `tests/download-auth.test.ts` — see `docs/implementation-status.md`'s own Phase 5 "Security-boundary verification" section below for the full trace of which code path each test covers |
+
+### The representative UAT scenario list (SRS Section 8)
+
+The SRS also lists ~20 representative UAT scenarios (registration with bad
+CAPTCHA, five concurrent sessions with sixth-session handling, an infected
+file quarantined at upload, a SCORM package launched, the anonymous
+download limit triggering CAPTCHA, etc.). Every one of these maps to a
+specific unit-tested `lib/` module already named in the table above and in
+each phase's own section below (`lib/captcha.ts`, `lib/session-policy.ts`,
+`lib/malware-scan.ts`, `components/ScormPlayer.tsx`,
+`lib/anonymous-rate-limit.ts`, ...). None of them has been run as a literal
+human UAT session against a live, deployed system in this sandbox — that
+full UAT pass, with real humans clicking through the real UI against a real
+database, is itself a required pre-go-live activity distinct from (and
+broader than) any individual item in the table above.
+
+### What this phase (security/accessibility/performance/handover hardening) added
+
+- `lib/rate-limit.ts` — general IP+account-keyed rate limiting on
+  `/api/auth/login`, `/api/auth/register`, `/api/auth/reset-password/request`
+  (SRS 5.3), on top of the pre-existing FR-1.7 lockout and FR-13.7 anonymous
+  download limiter.
+- `next.config.mjs` security headers (CSP, X-Frame-Options,
+  X-Content-Type-Options, Referrer-Policy, Permissions-Policy, HSTS).
+- Confirmed (not found missing) that every `app/api/**/route.ts` validates
+  its body with Zod, and that the Gallery file-upload routes added in
+  Phase 4 already call `lib/malware-scan.ts`/`lib/file-validation.ts`
+  identically to the original content-upload path — no bug found here, so
+  none was "fixed"; this is recorded as a confirmed-clean spot-check, not a
+  silent skip.
+- A real accessibility pass fixing genuine WCAG failures (unassociated form
+  labels on the Submit Content page, missing skip link, insufficient error-
+  text contrast) — see `docs/accessibility-audit.md` for the full list.
+- `docs/security-review-checklist.md`, `docs/accessibility-audit.md`,
+  `docs/load-testing.md` + two k6 scripts, `docs/deployment-runbook.md`,
+  `docs/data-portability-and-escrow.md`, `docs/admin-manual.md`,
+  `docs/user-guides.md`, `README.md`, `Dockerfile`,
+  `docker-compose.prod.yml`, `prisma/seed.ts` — every handover deliverable
+  SRS 5.8 names, all written this phase.
+- 189/189 tests passing (184 carried over + 5 new for `lib/rate-limit.ts`),
+  `npx tsc --noEmit` clean, `npx next build` clean — verified at the end of
+  this phase (see the final verification note below).
+
 ## Phase 1 — Scaffold + FR-1 (Registration & Auth) + FR-2 (Access Control & Login Types)
 
 ### Real and tested
