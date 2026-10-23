@@ -28,9 +28,20 @@
 //   fallback for the same rule.
 // - connect-src 'self' covers this app's own fetch() calls to its own API
 //   routes; no external API is called from the browser anywhere in this app.
+//
+// Dev-mode carve-out: Next.js's own dev tooling (Fast Refresh/HMR) evals
+// code and injects inline bootstrap scripts into the page, which a
+// no-'unsafe-eval'/no-'unsafe-inline' script-src blocks outright — the app
+// fails to mount at all in `next dev` (blank page, EvalError in the
+// console) under the strict production policy below. This widening applies
+// ONLY when NODE_ENV !== 'production' (i.e. never in a real deployment,
+// where `next build`/`next start` always runs with NODE_ENV=production) —
+// see docs/security-review-checklist.md for the production-only ASVS claim.
+const isDev = process.env.NODE_ENV !== 'production';
+
 const CSP_DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self'",
+  isDev ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'" : "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
   "font-src 'self'",
