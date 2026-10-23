@@ -35,6 +35,31 @@ concrete data-export commands that back it up.
 
 ## Local development setup
 
+### Option 1: GitHub Codespaces (no local install required)
+
+If you can't install Git/Docker/Node locally (e.g. a locked-down company
+laptop with no admin rights), use a Codespace instead — it runs entirely on
+GitHub's infrastructure; only the "GitHub Codespaces" VS Code extension is
+needed locally, which installs per-user with no admin rights.
+
+1. Install the **GitHub Codespaces** extension in VS Code (Extensions view,
+   no admin needed) and sign in with the GitHub account that has access to
+   this repository.
+2. Command Palette (`Ctrl+Shift+P`) → **"Codespaces: Create New Codespace"**
+   → select this repository → branch `main` → any machine size (2-core is
+   enough).
+3. The devcontainer (`.devcontainer/devcontainer.json`) automatically runs
+   `docker compose up -d`, installs npm dependencies, generates the Prisma
+   client, applies migrations, and creates the MinIO bucket — watch the
+   "Creating container" log for progress.
+4. Once it finishes, run `npm run prisma:seed` then `npm run dev` in the
+   Codespace's terminal (same commands as below) — VS Code will prompt to
+   open a browser preview on port 3000 automatically.
+5. Stop the Codespace when done (or let it auto-suspend) to avoid burning
+   your free monthly Codespaces hours.
+
+### Option 2: Local machine with Docker
+
 ```bash
 # 1. Bring up Postgres, Redis, MinIO, ClamAV and MailHog
 docker-compose up -d

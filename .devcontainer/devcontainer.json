@@ -1,0 +1,24 @@
+{
+  "name": "Digital Resource Repository (dev)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-20-bullseye",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "forwardPorts": [3000, 5432, 6379, 8025, 9000, 9001, 3310],
+  "portsAttributes": {
+    "3000": { "label": "App (Next.js)", "onAutoForward": "openPreview" },
+    "8025": { "label": "MailHog web UI" },
+    "9001": { "label": "MinIO console" }
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "Prisma.prisma",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "bradlc.vscode-tailwindcss"
+      ]
+    }
+  }
+}
