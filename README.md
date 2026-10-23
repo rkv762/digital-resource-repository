@@ -18,8 +18,9 @@ rehearsal).
 - **App**: Next.js 14 (App Router), TypeScript (strict), Tailwind CSS.
 - **Database**: PostgreSQL via Prisma (`prisma/schema.prisma` is the
   authoritative data model).
-- **Object storage**: any S3-compatible store (MinIO locally; any
-  S3-compatible bucket in production).
+- **Object storage**: any S3-compatible store (LocalStack locally; a real
+  managed S3-compatible bucket in production — see `docker-compose.prod.yml`'s
+  comment on why self-hosted MinIO is no longer recommended).
 - **Job queue**: BullMQ over Redis, run by a separate long-running worker
   process (`worker/index.ts`) — weekly broken-link checks, the daily
   notification digest, expert-PII deletion on consent withdrawal, and a
@@ -50,8 +51,8 @@ needed locally, which installs per-user with no admin rights.
    enough).
 3. The devcontainer (`.devcontainer/devcontainer.json`) automatically runs
    `docker compose up -d`, installs npm dependencies, generates the Prisma
-   client, applies migrations, and creates the MinIO bucket — watch the
-   "Creating container" log for progress.
+   client, applies migrations, and creates the S3 bucket in LocalStack —
+   watch the "Creating container" log for progress.
 4. Once it finishes, run `npm run prisma:seed` then `npm run dev` in the
    Codespace's terminal (same commands as below) — VS Code will prompt to
    open a browser preview on port 3000 automatically.
@@ -61,8 +62,8 @@ needed locally, which installs per-user with no admin rights.
 ### Option 2: Local machine with Docker
 
 ```bash
-# 1. Bring up Postgres, Redis, MinIO (auto-creates the drr-content bucket),
-#    ClamAV and MailHog
+# 1. Bring up Postgres, Redis, LocalStack S3 (auto-creates the drr-content
+#    bucket), ClamAV and MailHog
 docker compose up -d
 
 # 2. Install dependencies

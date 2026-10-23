@@ -18,8 +18,8 @@ that runbook.
 - **Postgres** — the system of record (`prisma/schema.prisma`).
 - **Redis** — BullMQ job queues only (no session/cache data lives here that
   isn't reconstructible).
-- **S3-compatible object storage** (MinIO locally, any S3-compatible bucket
-  in production) — uploaded files (`lib/storage.ts`).
+- **S3-compatible object storage** (LocalStack locally, a real managed
+  S3-compatible bucket in production) — uploaded files (`lib/storage.ts`).
 - **ClamAV** — malware scanning of every upload (`lib/malware-scan.ts`).
 
 See `docs/data-portability-and-escrow.md` for why this stack has no
@@ -160,10 +160,12 @@ hours." SRS 5.3: "All data, including backups, shall be stored in India."
    provider's own automated snapshot feature, whichever the hosting
    provider offers). This is the system of record for every table in
    `prisma/schema.prisma`.
-2. **Object storage (S3/MinIO bucket)** — every uploaded `ContentFile`/
-   Gallery file. Most S3-compatible providers offer built-in
-   cross-region or versioned backup; for self-hosted MinIO, a scheduled
-   `mc mirror` to a second bucket/location is the equivalent.
+2. **Object storage (S3-compatible bucket)** — every uploaded `ContentFile`/
+   Gallery file. Most managed S3-compatible providers offer built-in
+   cross-region or versioned backup (prefer that — see
+   `docker-compose.prod.yml`'s note on why production shouldn't self-host
+   MinIO); otherwise a scheduled `aws s3 sync` to a second bucket/location
+   is the equivalent.
 
 Redis is NOT backed up — it holds only transient BullMQ job state; losing it
 only means a queued job (e.g. a not-yet-sent digest email) needs to be
@@ -176,7 +178,7 @@ re-triggered, not data loss of record.
 pg_dump "$DATABASE_URL" | gzip > /backups/postgres/drr-$(date +%F).sql.gz
 
 # Object storage — sync to a second India-region bucket/location daily
-mc mirror --overwrite minio/drr-content backup-target/drr-content-backup
+aws s3 sync "s3://${S3_BUCKET}" "s3://${S3_BACKUP_BUCKET}" --endpoint-url "${S3_ENDPOINT:-}" --delete
 ```
 
 Retain both for 30 days (a simple `find /backups -mtime +30 -delete` cron
@@ -193,7 +195,7 @@ data and its backups must stay in an India region/data centre** per SRS
 gunzip -c /backups/postgres/drr-<date>.sql.gz | psql "$DATABASE_URL"
 
 # Object storage restore
-mc mirror --overwrite backup-target/drr-content-backup minio/drr-content
+aws s3 sync "s3://${S3_BACKUP_BUCKET}" "s3://${S3_BUCKET}" --endpoint-url "${S3_ENDPOINT:-}" --delete
 
 # Then redeploy the app pointing DATABASE_URL/S3_* at the restored targets
 npx prisma migrate deploy   # confirm schema matches the restored data's migration history

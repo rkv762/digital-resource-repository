@@ -69,31 +69,25 @@ services:
       resources:
         limits: { cpus: "1", memory: 512m }
 
-  minio:
-    # Note: MinIO's own minio/minio Docker Hub/quay.io images now require an
-    # authenticated pull (401 anonymously). The Bitnami-maintained image
-    # stays freely pullable and is a drop-in replacement for self-hosting;
-    # for production, prefer a managed S3-compatible service instead (see
-    # the encryption-at-rest note below) and drop this service entirely.
-    image: bitnami/minio:latest
-    restart: always
-    environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:?set in .env}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:?set in .env}
-      MINIO_DEFAULT_BUCKETS: ${S3_BUCKET:-drr-content}
-    volumes:
-      # Same at-rest encryption note as pgdata above. A production
-      # deployment on a real S3-compatible managed service (rather than
-      # self-hosted MinIO) should enable that provider's own server-side
-      # encryption instead — see docs/security-review-checklist.md.
-      - miniodata:/bitnami/minio/data
-    deploy:
-      resources:
-        limits: { cpus: "1", memory: 1g }
-    # Not exposing MinIO's ports to the host network here — only the `app`
-    # and `worker` services need to reach it, over the compose-internal
-    # network. Expose 9001 (console) only over an operator VPN/SSH tunnel,
-    # never publicly.
+  # Object storage is deliberately NOT self-hosted here. Both MinIO's own
+  # images (Docker Hub, quay.io) and the Bitnami-maintained alternative have
+  # been pulled from public, anonymously-pullable distribution in the last
+  # year (MinIO stopped publishing its own images; Bitnami's whole public
+  # catalog was removed from Docker Hub in September 2025). Self-hosting
+  # object storage in production now means building and maintaining your own
+  # MinIO image from source — real but non-trivial ongoing maintenance work.
+  #
+  # Point S3_ENDPOINT/S3_BUCKET/S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY (.env)
+  # at a real managed, S3-compatible bucket instead — any MeitY-empanelled
+  # Indian provider's object storage, or AWS S3 India (ap-south-1), DigitalOcean
+  # Spaces, Wasabi, etc. This also satisfies SRS 5.3's encryption-at-rest
+  # requirement via the provider's own server-side encryption (enable it in
+  # the bucket's settings) rather than needing a volume-level setting here,
+  # and removes a self-hosted, stateful service from this stack's own backup/
+  # DR surface (Section 5.4) — the managed provider's own SLA covers it.
+  # See docs/data-portability-and-escrow.md: the app only needs the S3 API
+  # (lib/storage.ts, @aws-sdk/client-s3), so this is a config change, not a
+  # code change, and keeps no vendor lock-in either way.
 
   clamav:
     image: clamav/clamav:stable
@@ -112,7 +106,6 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_started }
-      minio: { condition: service_started }
       clamav: { condition: service_started }
     env_file: .env
     ports:
@@ -146,5 +139,4 @@ services:
 volumes:
   pgdata:
   redisdata:
-  miniodata:
   clamdata:

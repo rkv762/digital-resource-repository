@@ -24,19 +24,25 @@ services:
     ports: ["6379:6379"]
     volumes: ["redisdata:/data"]
 
-  minio:
-    # Note: MinIO's own minio/minio images (Docker Hub and quay.io) now
-    # require an authenticated pull and 401 anonymously. The Bitnami-maintained
-    # image stays freely pullable and auto-creates MINIO_DEFAULT_BUCKETS on
-    # startup, so no separate bucket-creation step is needed.
-    image: bitnami/minio:latest
+  # S3-compatible object storage for local dev. Neither MinIO's own images
+  # (Docker Hub, quay.io — both now 401 anonymously) nor Bitnami's (whose
+  # whole public Docker Hub catalog was removed in September 2025) are
+  # reliably pullable anymore. LocalStack is a widely-used, actively
+  # maintained AWS emulator with no such gating, and its S3 API is all this
+  # app needs (lib/storage.ts talks to it via the plain @aws-sdk/client-s3,
+  # same as it would talk to real AWS S3 or any other provider in production
+  # — see docker-compose.prod.yml).
+  s3:
+    image: localstack/localstack:latest
     restart: unless-stopped
     environment:
-      MINIO_ROOT_USER: drr_minio
-      MINIO_ROOT_PASSWORD: drr_minio_password
-      MINIO_DEFAULT_BUCKETS: drr-content
-    ports: ["9000:9000", "9001:9001"]
-    volumes: ["miniodata:/bitnami/minio/data"]
+      SERVICES: s3
+      DEFAULT_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+    ports: ["4566:4566"]
+    volumes:
+      - s3data:/var/lib/localstack
+      - ./.devcontainer/localstack-init:/etc/localstack/init/ready.d
 
   clamav:
     image: clamav/clamav:stable
@@ -52,5 +58,5 @@ services:
 volumes:
   pgdata:
   redisdata:
-  miniodata:
+  s3data:
   clamdata:

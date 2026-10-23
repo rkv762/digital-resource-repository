@@ -38,7 +38,9 @@ data centre (SRS 2.4), with no code change — only environment variables
 - **Files**: stored as plain objects in an S3-compatible bucket under their
   original MIME type (`ContentFile.mimeType`/`storageKey` in the schema) —
   no proprietary container/wrapper format. A bulk export is a plain
-  `aws s3 sync`/`mc mirror` of the bucket.
+  `aws s3 sync` of the bucket (works identically against any S3-compatible
+  provider — see `docker-compose.prod.yml`'s note on why production should
+  point at a real managed bucket rather than self-hosted MinIO).
 - **Schema itself**: `prisma/schema.prisma` is a single, human-readable text
   file that is the authoritative description of every table and
   relationship in the system — a successor team can read it directly
@@ -64,7 +66,7 @@ pg_dump --format=plain "$DATABASE_URL" > drr-full-export-$(date +%F).sql
 
 # 2. Full object-storage export (plain files, preserving their original
 #    names/MIME types — not a proprietary archive format)
-mc mirror minio/drr-content ./drr-files-export/
+aws s3 sync "s3://${S3_BUCKET}" ./drr-files-export/ --endpoint-url "${S3_ENDPOINT:-}"
 
 # 3. On the new environment: restore the SQL dump into a fresh Postgres,
 #    sync the files into a fresh S3-compatible bucket, point the new
