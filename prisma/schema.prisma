@@ -1,0 +1,503 @@
+// Digital Resource Repository for DISCOMs — data model
+// Maps to SRS Section 6.1 (Data Requirements) and Appendices A-E.
+// Every FR/NFR reference in comments points back to the SRS for traceability.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum LoginType {
+  MEMBER
+  ADMIN
+  REVIEWER
+  APPROVER
+}
+
+enum AccessTier {
+  PUBLIC
+  RESTRICTED
+  // ITPED-internal material is NOT an access tier (FR-2.5) — it lives only
+  // in InternalDocument, outside the content workflow.
+}
+
+enum WorkflowState {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  PENDING_APPROVAL
+  APPROVED
+  PUBLISHED
+  RETURNED
+  REJECTED
+  RETIRED
+}
+
+enum ModuleKey {
+  RESEARCH_STUDY_REPORTS
+  BEST_PRACTICES
+  CASE_STUDIES
+  TRAINING_MATERIAL
+  EXPERTS
+  GO_TO_DISCOM_PARTNER
+  TECH_GALLERY
+}
+
+enum FunctionalGroup {
+  ASSET_OPERATIONS
+  NETWORK_OPERATIONS
+  SYSTEM_OPERATIONS
+  BUSINESS_OPERATIONS
+  CUSTOMER_EXPERIENCE
+  CYBERSECURITY
+}
+
+enum FileFormatGroup {
+  DOCUMENT // PDF, DOC/DOCX, XLS/XLSX/CSV, PPT/PPTX — 25MB (FR-3.5a)
+  IMAGE // JPG, PNG — 20MB (FR-3.5b)
+  MEDIA // MP4, MP3, SCORM ZIP — 1GB (FR-3.5c)
+}
+
+enum NotificationChannel {
+  EMAIL
+  IN_PORTAL
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum PublicTeaser {
+  UNSET
+  YES
+  NO
+}
+
+// ---------------------------------------------------------------------------
+// Organisations, users, sessions (FR-1, FR-2, Section 2.3 accountability note)
+// ---------------------------------------------------------------------------
+
+model Organisation {
+  id                 String    @id @default(cuid())
+  name               String    @unique
+  officialEmailDomain String   @unique
+  isDiscom           Boolean   @default(true)
+  status             String    @default("ACTIVE") // ACTIVE | SUSPENDED
+  registeredAt       DateTime?
+  verifiedAt         DateTime?
+
+  user               User?
+  contentItems       ContentItem[]
+  discomWorkListings DiscomWorkListing[]
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([officialEmailDomain])
+}
+
+model User {
+  id               String    @id @default(cuid())
+  loginType        LoginType
+  // Member: one login ID per Discom (FR-2.2). Admin/Reviewer/Approver: named individual (FR-2.7).
+  userId           String    @unique
+  email            String
+  passwordHash     String
+  organisationId   String?   @unique
+  organisation     Organisation? @relation(fields: [organisationId], references: [id])
+
+  isActive         Boolean   @default(false) // Member: false until Admin verifies (FR-1.3/1.4)
+  isAlternateFor   String?   // userId of Reviewer this account stands in for (FR-2.7)
+
+  mfaEnabled       Boolean   @default(false) // required for Admin/Reviewer/Approver (FR-2.8)
+  mfaSecret        String?
+
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime? // FR-1.7: 15 min lock after 5 failed attempts
+  passwordUpdatedAt DateTime @default(now())
+
+  alternateNotificationEmail String? // FR-6.8
+
+  sessions         Session[]
+  submittedItems   ContentItem[]    @relation("SubmittedBy")
+  ownedItems       ContentItem[]    @relation("OwnerOf")
+  reviewedItems    ContentItem[]    @relation("ReviewerOf")
+  approvedItems    ContentItem[]    @relation("ApproverOf")
+  workflowEvents   WorkflowEvent[]
+  auditEvents      AuditEvent[]
+  notifications    Notification[]
+  feedback         ItemFeedback[]
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([loginType])
+  @@index([organisationId])
+}
+
+// Concurrent-session / device tracking (FR-2.3): up to 5 concurrent devices
+// per Member login ID, enforced at the auth layer.
+model Session {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId      String   // client-generated device fingerprint, persisted in a cookie
+  userAgent     String?
+  ipAddress     String?
+  issuedAt      DateTime @default(now())
+  lastSeenAt    DateTime @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+
+  @@index([userId, revokedAt])
+}
+
+// Master list of recognised Discoms for registration verification (FR-1.6)
+model RecognisedDiscom {
+  id                  String @id @default(cuid())
+  name                String @unique
+  officialEmailDomain String @unique
+  createdAt           DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Taxonomy configuration — admin-editable without redeploy (FR-3.10, FR-5.6)
+// ---------------------------------------------------------------------------
+
+model Subcategory {
+  id        String    @id @default(cuid())
+  module    ModuleKey
+  name      String
+  isActive  Boolean   @default(true)
+  sortOrder Int       @default(0)
+  items     ContentItem[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([module, name])
+}
+
+// ---------------------------------------------------------------------------
+// Content items — the four document modules + External Link type (FR-3, FR-4)
+// ---------------------------------------------------------------------------
+
+model ContentItem {
+  id             String        @id @default(cuid())
+  module         ModuleKey
+  subcategoryId  String?
+  subcategory    Subcategory?  @relation(fields: [subcategoryId], references: [id])
+
+  title          String
+  summary        String?       // 2-4 line free text (FR-3.4)
+
+  functionalGroup FunctionalGroup? // visible to Members/privileged, not public (FR-3.3)
+  accessTier      AccessTier       // admin-only field (FR-3.3)
+  jurisdictionOrDiscom String?     // admin-only (FR-3.3)
+  publicTeaser    PublicTeaser @default(UNSET) // set by Reviewer before forwarding (FR-13.4)
+
+  sourceOrganisationId String?
+  sourceOrganisationName String  // denormalised so attribution never flips to Admin/Reviewer (FR-2.4)
+  yearOfOriginalPublication Int
+  datePosted     DateTime?
+
+  isExternalLink Boolean       @default(false) // FR-3.8
+  externalUrl    String?
+  externalLinkLastCheckedAt DateTime?
+  externalLinkBroken Boolean  @default(false)
+
+  rightsDeclaration Boolean   @default(false) // FR-3.9, required before submit
+
+  ownerId        String?
+  owner          User?         @relation("OwnerOf", fields: [ownerId], references: [id])
+  designatedReviewerId String?
+  reviewer       User?         @relation("ReviewerOf", fields: [designatedReviewerId], references: [id])
+  designatedApproverId String?
+  approver       User?         @relation("ApproverOf", fields: [designatedApproverId], references: [id])
+
+  submittedById  String
+  submittedBy    User          @relation("SubmittedBy", fields: [submittedById], references: [id])
+  organisationId String?
+  organisation   Organisation? @relation(fields: [organisationId], references: [id])
+
+  state          WorkflowState @default(DRAFT)
+  aidaEndorsed   Boolean       @default(false) // settable only by Approver (FR-9.1)
+  aidaEndorsedCandidate Boolean @default(false) // flagged by Reviewer (FR-9.2)
+
+  nextReviewDate DateTime?
+  nextReviewDateCountersigned Boolean @default(false) // FR-4.7/FR-10.1
+
+  downloadCount  Int           @default(0)
+  viewCount      Int           @default(0)
+
+  files          ContentFile[]
+  workflowEvents WorkflowEvent[]
+  feedback       ItemFeedback[]
+
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  publishedAt    DateTime?
+  retiredAt      DateTime?
+
+  @@index([module, state])
+  @@index([accessTier])
+  @@index([nextReviewDate])
+}
+
+model ContentFile {
+  id              String   @id @default(cuid())
+  contentItemId   String?
+  contentItem     ContentItem? @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+  techListingId   String?
+  techListing     TechnologyListing? @relation(fields: [techListingId], references: [id], onDelete: Cascade)
+
+  formatGroup     FileFormatGroup
+  originalName    String
+  mimeType        String
+  sizeBytes       BigInt
+  storageKey      String   // S3/MinIO object key
+  checksumSha256  String?
+
+  scanStatus      String   @default("PENDING") // PENDING | CLEAN | INFECTED | QUARANTINED
+  scannedAt       DateTime?
+
+  uploadId        String?  // resumable multipart upload id (FR-3.12)
+  createdAt       DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Governance workflow audit (FR-4.6, FR-12.1)
+// ---------------------------------------------------------------------------
+
+model WorkflowEvent {
+  id             String   @id @default(cuid())
+  contentItemId  String?
+  contentItem    ContentItem? @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+  expertProfileId String?
+  expertProfile  ExpertProfile? @relation(fields: [expertProfileId], references: [id], onDelete: Cascade)
+  techListingId  String?
+  techListing    TechnologyListing? @relation(fields: [techListingId], references: [id], onDelete: Cascade)
+  discomWorkListingId String?
+  discomWorkListing DiscomWorkListing? @relation(fields: [discomWorkListingId], references: [id], onDelete: Cascade)
+
+  fromState      String
+  toState        String
+  actorId        String
+  actor          User     @relation(fields: [actorId], references: [id])
+  comment        String?
+  isRecusal      Boolean  @default(false) // FR-2.9
+  createdAt      DateTime @default(now())
+
+  @@index([contentItemId])
+  @@index([createdAt])
+}
+
+model ItemFeedback {
+  id            String   @id @default(cuid())
+  contentItemId String
+  contentItem   ContentItem @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  useful        Boolean  // FR-6.7
+  comment       String?
+  createdAt     DateTime @default(now())
+
+  @@unique([contentItemId, userId])
+}
+
+// ---------------------------------------------------------------------------
+// Experts module (FR-8, Appendix B)
+// ---------------------------------------------------------------------------
+
+model ExpertProfile {
+  id                 String   @id @default(cuid())
+  name               String
+  presentOrganisation String
+  isDiscomOrganisation Boolean @default(false)
+  yearsOfExperience  Int
+  email              String
+  areasOfExpertise   String[] // tags
+  supportingCredentials String?
+
+  consentFields      String[] // which fields the expert agreed to display (FR-8.2)
+  consentRecordedAt  DateTime?
+  consentWithdrawnAt DateTime?
+
+  state              WorkflowState @default(DRAFT)
+  underUpdate        Boolean  @default(false) // FR-8.6
+
+  workflowEvents     WorkflowEvent[]
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([state])
+}
+
+// ---------------------------------------------------------------------------
+// Go-To Discom Partner (FR-8.7, FR-8.9, Appendix E)
+// ---------------------------------------------------------------------------
+
+model DiscomWorkListing {
+  id             String   @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  areaOfWork     String   // research | pilot | deployment | other field
+  workTitle      String
+  pointOfContactEmail String
+
+  state          WorkflowState @default(DRAFT)
+  workflowEvents WorkflowEvent[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model MemberWebsiteLink {
+  id             String   @id @default(cuid())
+  organisationName String @unique
+  websiteUrl     String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Technology Demonstration Gallery (FR-7, Appendix C)
+// ---------------------------------------------------------------------------
+
+model TechnologyListing {
+  id                  String   @id @default(cuid())
+  solutionName        String
+  providerOrganisation String
+  subjectArea         String
+  profileText         String
+  fieldDeploymentEvidence String?
+  technicalValidationSummary String?
+  feeTerms            String?  // FR-7.3/7.4 fee-terms field + disclosure label
+
+  financialInterestDeclaredByReviewer Boolean @default(false) // FR-7.7
+  financialInterestDeclaredByApprover Boolean @default(false)
+
+  state               WorkflowState @default(DRAFT)
+  files               ContentFile[]
+  workflowEvents      WorkflowEvent[]
+
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  publishedAt         DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// ITPED-internal workspace — NOT part of FR-4 workflow (FR-2.6)
+// ---------------------------------------------------------------------------
+
+model InternalDocument {
+  id          String   @id @default(cuid())
+  title       String
+  storageKey  String
+  notes       String?
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Notifications (FR-4.8, FR-6.5)
+// ---------------------------------------------------------------------------
+
+model Notification {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel    NotificationChannel
+  eventType  String
+  payload    Json?
+  status     NotificationStatus @default(PENDING)
+  readAt     DateTime?
+  sentAt     DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, readAt])
+}
+
+// ---------------------------------------------------------------------------
+// Audit log (FR-12.1) — append-only, 3-year retention
+// ---------------------------------------------------------------------------
+
+model AuditEvent {
+  id          String   @id @default(cuid())
+  actorId     String?
+  actor       User?    @relation(fields: [actorId], references: [id])
+  action      String
+  targetType  String
+  targetId    String?
+  result      String   // SUCCESS | FAILURE
+  sessionId   String?
+  ipAddress   String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+}
+
+// ---------------------------------------------------------------------------
+// Search analytics (FR-5.5, FR-11.1)
+// ---------------------------------------------------------------------------
+
+model SearchQueryLog {
+  id          String   @id @default(cuid())
+  query       String
+  resultCount Int
+  isAnonymous Boolean  @default(true)
+  userId      String?
+  module      ModuleKey?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([resultCount])
+}
+
+// ---------------------------------------------------------------------------
+// KPI manual entries (FR-11.3) — impact KPIs the System cannot measure itself
+// ---------------------------------------------------------------------------
+
+model ManualKpiEntry {
+  id          String   @id @default(cuid())
+  kpiName     String
+  value       Float
+  unit        String?
+  periodStart DateTime
+  periodEnd   DateTime
+  enteredById String
+  notes       String?
+  createdAt   DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Anonymous download rate limiting (FR-13.7)
+// ---------------------------------------------------------------------------
+
+model AnonymousDownloadLog {
+  id        String   @id @default(cuid())
+  ipAddress String
+  contentItemId String
+  createdAt DateTime @default(now())
+
+  @@index([ipAddress, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Runtime configuration — admin-settable limits/policies without redeploy
+// ---------------------------------------------------------------------------
+
+model SystemConfig {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
