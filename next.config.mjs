@@ -84,10 +84,24 @@ const SECURITY_HEADERS = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // `clamscan` (lib/malware-scan.ts, FR-3.11) spawns clamd/clamdscan
+  // connections and isn't designed to be run through a bundler; this keeps
+  // it as a plain runtime require() instead of letting webpack process it.
+  // (Note: this was NOT the fix for a real "Cannot read properties of
+  // undefined (reading 'from')" bug hit while building this out — that was
+  // a dynamic `await import('stream')` resolving Readable to undefined in
+  // this same file, fixed by a static `import { Readable } from 'stream'`
+  // instead. This external-packages entry is kept as separate, genuine
+  // defensive hardening for a package with native/process-spawning behavior.)
   experimental: {
     serverActions: {
       bodySizeLimit: '2mb',
     },
+    // This Next.js version (14.2.x) names the option
+    // experimental.serverComponentsExternalPackages; it moved to a stable
+    // top-level serverExternalPackages in Next 15 — update this key if/when
+    // this project upgrades past Next 14.
+    serverComponentsExternalPackages: ['clamscan'],
   },
   async headers() {
     return [

@@ -11,10 +11,8 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 
 // FR-3.12: resumable chunked (multipart) upload for files over the 100MB
-// threshold, against the S3-compatible object store (MinIO locally, an
-// India-region bucket in prod per SRS 5.3). Real SDK calls — not exercised
-// end-to-end here since no MinIO is running in this sandbox; see
-// docs/implementation-status.md.
+// threshold, against the S3-compatible object store (SeaweedFS locally, an
+// India-region bucket in prod per SRS 5.3).
 
 function s3Client() {
   return new S3Client({
@@ -25,6 +23,22 @@ function s3Client() {
       accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
       secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
     },
+    // Confirmed root cause of every "upload worked but the file was never
+    // actually stored" failure: by default, the SDK attaches a CRC32
+    // integrity checksum to every request, including a PRESIGNED PutObject
+    // URL — but since the real body doesn't exist yet at sign time, that
+    // checksum is computed over an EMPTY payload (x-amz-checksum-crc32
+    // ends up literally "AAAAAA==", CRC32 of nothing). A real browser PUT
+    // then sends actual file bytes, and any S3-compatible server that
+    // enforces that embedded checksum (SeaweedFS does; real AWS S3 is more
+    // lenient about it for presigned flows, which is why this went
+    // unnoticed) rejects the upload outright as a digest mismatch —
+    // silently, since nothing in the upload flow checked the PUT's status
+    // until a prior fix added that check. 'WHEN_REQUIRED' (the SDK's own
+    // documented opt-out) stops it from attaching a default checksum to
+    // requests that don't explicitly ask for one, which a presigned
+    // PutObjectCommand here never does.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
   });
 }
 
