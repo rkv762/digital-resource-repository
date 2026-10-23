@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requestIdentity } from '@/lib/request-identity';
+import { toJsonSafe } from '@/lib/json-safe';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,5 +19,5 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     return NextResponse.json({ error: 'not-found' }, { status: 404 });
   }
 
-  return NextResponse.json({ listing });
+  return NextResponse.json(toJsonSafe({ listing }));
 }

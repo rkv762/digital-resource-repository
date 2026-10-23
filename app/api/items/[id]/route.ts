@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { optionalIdentity } from '@/lib/optional-identity';
 import { redactForViewer, getPublicView } from '@/lib/visibility';
 import { recordAuditEvent } from '@/lib/audit';
+import { toJsonSafe } from '@/lib/json-safe';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,7 +57,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   if (view.mode === 'teaser') {
     // FR-13.3: no related items, no files — a teaser is not a browsing
     // surface, it only exists to point an anonymous visitor at "log in".
-    return NextResponse.json({ item: view.item, related: [] });
+    return NextResponse.json(toJsonSafe({ item: view.item, related: [] }));
   }
 
   // FR-5.5 related-document suggestions: same module+subcategory, ranked by
@@ -77,8 +78,10 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     take: 5,
   });
 
-  return NextResponse.json({
-    item: redactForViewer(viewer, item as any),
-    related: related.map((r) => redactForViewer(viewer, r as any)),
-  });
+  return NextResponse.json(
+    toJsonSafe({
+      item: redactForViewer(viewer, item as any),
+      related: related.map((r) => redactForViewer(viewer, r as any)),
+    }),
+  );
 }

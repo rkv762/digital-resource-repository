@@ -3,6 +3,7 @@ import type { LoginType, WorkflowState } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requestIdentity } from '@/lib/request-identity';
 import { redactForViewer } from '@/lib/visibility';
+import { toJsonSafe } from '@/lib/json-safe';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,7 +36,9 @@ export async function GET(req: NextRequest) {
     orderBy: { updatedAt: 'asc' },
   });
 
-  return NextResponse.json({
-    items: items.map((item) => redactForViewer({ loginType: identity.loginType }, item as any)),
-  });
+  return NextResponse.json(
+    toJsonSafe({
+      items: items.map((item) => redactForViewer({ loginType: identity.loginType }, item as any)),
+    }),
+  );
 }
