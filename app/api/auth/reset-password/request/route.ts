@@ -36,14 +36,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'captcha-failed' }, { status: 400 });
   }
 
-  const user = await prisma.user.findFirst({ where: { email: parsed.data.organisationEmail } });
-  if (user) {
+  // User.email is deliberately NOT unique (see prisma/schema.prisma) — the
+  // same named individual can legitimately hold more than one privileged
+  // login (e.g. both an Admin and a Reviewer account) under one email.
+  // findFirst here would silently always resolve to the same one
+  // account and leave every other account sharing that email completely
+  // unreachable via self-service reset — confirmed as a real bug, not a
+  // hypothetical: an Admin and Reviewer account created under the same
+  // email, requesting a reset only ever reset the Admin one. One reset
+  // token + one clearly-labelled email per matching account instead.
+  const users = await prisma.user.findMany({ where: { email: parsed.data.organisationEmail } });
+  for (const user of users) {
     const token = generateOpaqueToken();
     await prisma.passwordResetToken.create({
       data: { userId: user.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 60_000) },
     });
     const resetUrl = `${process.env.APP_BASE_URL ?? ''}/reset-password/confirm?token=${token}`;
-    await sendPasswordResetEmail(user.email, resetUrl);
+    await sendPasswordResetEmail(user.email, resetUrl, users.length > 1 ? user.userId : undefined);
     await recordAuditEvent({ actorId: user.id, action: 'password_reset.requested', targetType: 'User', targetId: user.id, result: 'SUCCESS' });
   }
 

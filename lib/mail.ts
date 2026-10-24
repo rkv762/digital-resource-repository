@@ -60,11 +60,21 @@ export async function sendRegistrationApprovedEmail(to: string, userId: string) 
   });
 }
 
-export async function sendPasswordResetEmail(to: string, resetUrl: string) {
+/**
+ * `forUserId` is optional and only matters when one email address is
+ * shared by more than one account (User.email is deliberately NOT unique
+ * in the schema — the same named individual can legitimately hold
+ * several roles, e.g. both an Admin and a Reviewer login). When present,
+ * it's included so the recipient can tell which account a given link
+ * resets, since app/api/auth/reset-password/request/route.ts sends one
+ * separate email per matching account in that case.
+ */
+export async function sendPasswordResetEmail(to: string, resetUrl: string, forUserId?: string) {
+  const accountNote = forUserId ? ` for the "${forUserId}" login` : '';
   await sendMail({
     to,
-    subject: 'Password reset request',
-    text: `A password reset was requested for your account. Use this link within 1 hour: ${resetUrl}\nIf you did not request this, you can ignore this email.`,
+    subject: forUserId ? `Password reset request — "${forUserId}" login` : 'Password reset request',
+    text: `A password reset was requested${accountNote}. Use this link within 1 hour: ${resetUrl}\nIf you did not request this, you can ignore this email.`,
   });
 }
 

@@ -66,7 +66,11 @@ export async function POST(req: NextRequest) {
     data: { userId: user.id, tokenHash: hashToken(resetToken), expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 60_000) },
   });
   const resetUrl = `${process.env.APP_BASE_URL ?? ''}/reset-password/confirm?token=${resetToken}`;
-  await sendPasswordResetEmail(user.email, resetUrl);
+  // Always labelled with the userId: this new account's email may already
+  // be shared with another account (see the reset-request route's own
+  // comment on why User.email is deliberately not unique), so the
+  // recipient needs to be able to tell this link apart from others.
+  await sendPasswordResetEmail(user.email, resetUrl, user.userId);
 
   await recordAuditEvent({ actorId: identity?.userId, action: 'account.created', targetType: 'User', targetId: user.id, result: 'SUCCESS', metadata: { loginType } });
 
