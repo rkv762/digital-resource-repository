@@ -59,7 +59,7 @@ const isDev = process.env.NODE_ENV !== 'production';
 const CSP_DIRECTIVES = [
   "default-src 'self'",
   isDev
-    ? "script-src 'self' 'unsafe-eval' 'unsafe-inline'"
+    ? `script-src 'self' 'unsafe-eval' 'unsafe-inline'${captchaEnabled ? ` ${TURNSTILE_ORIGIN}` : ''}`
     : `script-src 'self'${captchaEnabled ? ` ${TURNSTILE_ORIGIN}` : ''}`,
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data:${storageOrigin ? ` ${storageOrigin}` : ''}`,
