@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createPrivilegedAccountSchema } from '@/lib/validation';
-import { hashPassword, generateOpaqueToken } from '@/lib/crypto';
+import { hashPassword, generateOpaqueToken, hashToken } from '@/lib/crypto';
 import { recordAuditEvent } from '@/lib/audit';
 import { requestIdentity } from '@/lib/request-identity';
+import { sendPasswordResetEmail } from '@/lib/mail';
+
+const RESET_TOKEN_TTL_MINUTES = 60;
 
 // FR-2.7: Admin creates named-individual Admin/Reviewer/Approver accounts;
 // no shared credentials. Reviewer supports one nominated alternate
@@ -42,15 +45,28 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'user-id-taken' }, { status: 409 });
   }
 
-  // Admin sets a one-time temporary password; the named individual must
-  // reset it via FR-1.5 self-service reset before first use in a real
-  // deployment (mailed below). Not auto-revealed in the API response.
-  const temporaryPassword = generateOpaqueToken();
-  const passwordHash = await hashPassword(temporaryPassword);
+  // The account is created with an unusable random password hash (never
+  // revealed to anyone, not even the Admin creating it) and immediately
+  // sent a real FR-1.5 password-reset link, the same mechanism and same
+  // Resend-backed delivery path as the self-service "Forgot your
+  // password?" flow — the named individual sets their own real password
+  // on first use rather than this app ever handling/transmitting one on
+  // their behalf. (Previously this generated a "temporary password" that
+  // was hashed and then genuinely discarded — never emailed, never shown
+  // anywhere — making every newly created account unreachable except by
+  // separately using the unrelated self-service reset flow by hand.)
+  const unusablePasswordHash = await hashPassword(generateOpaqueToken());
 
   const user = await prisma.user.create({
-    data: { loginType, userId, email, passwordHash, isActive: true, isAlternateFor, mfaEnabled: true },
+    data: { loginType, userId, email, passwordHash: unusablePasswordHash, isActive: true, isAlternateFor, mfaEnabled: true },
   });
+
+  const resetToken = generateOpaqueToken();
+  await prisma.passwordResetToken.create({
+    data: { userId: user.id, tokenHash: hashToken(resetToken), expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 60_000) },
+  });
+  const resetUrl = `${process.env.APP_BASE_URL ?? ''}/reset-password/confirm?token=${resetToken}`;
+  await sendPasswordResetEmail(user.email, resetUrl);
 
   await recordAuditEvent({ actorId: identity?.userId, action: 'account.created', targetType: 'User', targetId: user.id, result: 'SUCCESS', metadata: { loginType } });
 
