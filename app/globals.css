@@ -3,8 +3,10 @@
 @tailwind utilities;
 
 :root {
-  --color-bg: #f8fafc;
-  --color-fg: #0f172a;
+  /* Matched to aida-india.org's computed body colors: white page
+     background, body text rgb(68, 70, 73). */
+  --color-bg: #ffffff;
+  --color-fg: #444649;
 }
 
 body {
