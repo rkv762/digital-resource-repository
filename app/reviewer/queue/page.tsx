@@ -13,6 +13,9 @@ interface QueueItem {
   aidaEndorsedCandidate?: boolean;
   accessTier?: string;
   publicTeaser?: string;
+  files: Array<{ id: string; originalName: string; scanStatus: string }>;
+  isExternalLink?: boolean;
+  externalUrl?: string | null;
 }
 
 // FR-4.3: Reviewer queue (UNDER_REVIEW items assigned to this Reviewer).
@@ -61,6 +64,32 @@ export default function ReviewerQueuePage() {
             <h2 className="font-semibold">{item.title}</h2>
             <p className="text-sm text-slate-600">{item.summary}</p>
             <p className="text-xs text-slate-500">Source: {item.sourceOrganisationName}</p>
+            {item.isExternalLink && item.externalUrl && (
+              <p className="text-xs text-slate-500">
+                External link:{' '}
+                <a href={item.externalUrl} target="_blank" rel="noreferrer" className="font-medium text-brand-700 underline">
+                  {item.externalUrl}
+                </a>
+              </p>
+            )}
+            {item.files?.map((f) => (
+              <p key={f.id} className="text-xs text-slate-500">
+                File: {f.originalName} — scan: {f.scanStatus}
+                {f.scanStatus === 'CLEAN' && (
+                  <>
+                    {' — '}
+                    <a
+                      href={`/api/content/${item.id}/files/${f.id}/preview`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-brand-700 underline"
+                    >
+                      View file
+                    </a>
+                  </>
+                )}
+              </p>
+            ))}
             <p
               className={`text-xs font-medium ${item.rightsDeclaration ? 'text-green-700' : 'text-red-700'}`}
             >

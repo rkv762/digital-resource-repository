@@ -11,6 +11,9 @@ interface QueueItem {
   sourceOrganisationName: string;
   state: string;
   aidaEndorsedCandidate?: boolean;
+  files: Array<{ id: string; originalName: string; scanStatus: string }>;
+  isExternalLink?: boolean;
+  externalUrl?: string | null;
 }
 
 // FR-4.4: Approver queue — confirm+publish (with/without AIDA Endorsed),
@@ -53,6 +56,32 @@ export default function ApproverQueuePage() {
             <h2 className="font-semibold">{item.title}</h2>
             <p className="text-sm text-slate-600">{item.summary}</p>
             <p className="text-xs text-slate-500">Source: {item.sourceOrganisationName}</p>
+            {item.isExternalLink && item.externalUrl && (
+              <p className="text-xs text-slate-500">
+                External link:{' '}
+                <a href={item.externalUrl} target="_blank" rel="noreferrer" className="font-medium text-brand-700 underline">
+                  {item.externalUrl}
+                </a>
+              </p>
+            )}
+            {item.files?.map((f) => (
+              <p key={f.id} className="text-xs text-slate-500">
+                File: {f.originalName} — scan: {f.scanStatus}
+                {f.scanStatus === 'CLEAN' && (
+                  <>
+                    {' — '}
+                    <a
+                      href={`/api/content/${item.id}/files/${f.id}/preview`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-brand-700 underline"
+                    >
+                      View file
+                    </a>
+                  </>
+                )}
+              </p>
+            ))}
             {item.aidaEndorsedCandidate && (
               <p className="mt-1"><AidaEndorsedBadge candidate /></p>
             )}
