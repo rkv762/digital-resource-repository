@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import { getCurrentUser } from '@/lib/current-user';
 import LogoutButton from './LogoutButton';
 
@@ -30,7 +31,8 @@ export default async function MainNav() {
   return (
     <header className="border-b border-slate-200 bg-white">
       <nav className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3" aria-label="Main">
-        <a href="/" className="font-semibold text-brand-700">
+        <a href="/" className="flex items-center gap-2 font-semibold text-brand-700">
+          <Image src="/aida-logo.png" alt="AIDA — All India Discoms Association" width={139} height={62} className="h-9 w-auto" priority />
           Digital Resource Repository
         </a>
         <div className="flex flex-wrap items-center gap-4 text-sm text-slate-600">
