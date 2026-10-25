@@ -49,6 +49,7 @@
 
 import { PrismaClient, type ModuleKey, type FunctionalGroup } from '@prisma/client';
 import { hashPassword } from '../lib/crypto';
+import { INDIAN_DISCOMS } from '../lib/indian-discoms';
 
 const prisma = new PrismaClient();
 
@@ -83,15 +84,18 @@ const FUNCTIONAL_GROUPS: FunctionalGroup[] = [
   'CYBERSECURITY',
 ];
 
+// The real, verified-where-possible Indian DISCOM list (lib/indian-discoms.ts)
+// plus a few additional DISCOMs kept as .example.in placeholders purely for
+// local demo variety — their real official domains weren't confirmed with
+// enough confidence to ship as production verification data (see that
+// file's header comment), but a fake-but-stable domain is fine for a local
+// seed meant only to demo the taxonomy/workflow, never run against prod.
 const RECOGNISED_DISCOMS = [
-  { name: 'Uttar Pradesh Power Corporation Limited', officialEmailDomain: 'uppcl.example.in' },
-  { name: 'Maharashtra State Electricity Distribution Co. Ltd.', officialEmailDomain: 'mahadiscom.example.in' },
+  ...INDIAN_DISCOMS,
   { name: 'Tata Power Delhi Distribution Limited', officialEmailDomain: 'tpddl.example.in' },
   { name: 'BEST Undertaking, Mumbai', officialEmailDomain: 'best.example.in' },
   { name: 'Gujarat Urja Vikas Nigam Limited', officialEmailDomain: 'guvnl.example.in' },
   { name: 'Kerala State Electricity Board', officialEmailDomain: 'kseb.example.in' },
-  { name: 'Telangana State Southern Power Distribution Company', officialEmailDomain: 'tssouthernpower.example.in' },
-  { name: 'West Bengal State Electricity Distribution Company', officialEmailDomain: 'wbsedcl.example.in' },
 ];
 
 async function seedRecognisedDiscomsAndOrganisations() {

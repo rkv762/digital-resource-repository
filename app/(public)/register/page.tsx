@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { TurnstileWidget } from '@/components/TurnstileWidget';
 
 // FR-1.1/1.2: Discom official email, desired User ID, complexity-checked
@@ -18,6 +18,21 @@ export default function RegisterPage() {
   const [status, setStatus] = useState<'idle' | 'submitting' | 'done' | 'error'>('idle');
   const [message, setMessage] = useState<string | null>(null);
   const captchaRequired = !!process.env.NEXT_PUBLIC_CAPTCHA_SITE_KEY;
+
+  // FR-1.1: Discom name is picked from the recognised-Discom list
+  // (lib/indian-discoms.ts, surfaced publicly via GET /api/discoms) rather
+  // than free-typed — the actual FR-1.3 verification still matches on the
+  // submitted email's domain server-side, so this is a UX improvement
+  // (fewer typos/variant spellings) rather than a new validation path.
+  // Falls back to a free-text input if the list fails to load or is empty,
+  // so registration never gets blocked by this endpoint being unavailable.
+  const [discomOptions, setDiscomOptions] = useState<string[] | null>(null);
+  useEffect(() => {
+    fetch('/api/discoms')
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then((data) => setDiscomOptions(Array.isArray(data.discoms) ? data.discoms : []))
+      .catch(() => setDiscomOptions([]));
+  }, []);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -61,12 +76,31 @@ export default function RegisterPage() {
       </label>
       <label className="block text-sm font-medium">
         Discom name
-        <input
-          required
-          className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
-          value={form.organisationName}
-          onChange={(e) => setForm({ ...form, organisationName: e.target.value })}
-        />
+        {discomOptions && discomOptions.length > 0 ? (
+          <select
+            required
+            className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2"
+            value={form.organisationName}
+            onChange={(e) => setForm({ ...form, organisationName: e.target.value })}
+          >
+            <option value="" disabled>
+              Select your Discom…
+            </option>
+            {discomOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            required
+            placeholder={discomOptions === null ? 'Loading…' : undefined}
+            className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+            value={form.organisationName}
+            onChange={(e) => setForm({ ...form, organisationName: e.target.value })}
+          />
+        )}
       </label>
       <label className="block text-sm font-medium">
         Desired User ID

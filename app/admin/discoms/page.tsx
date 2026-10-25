@@ -13,10 +13,25 @@ export default function AdminDiscomsPage() {
   const [discoms, setDiscoms] = useState<Discom[]>([]);
   const [form, setForm] = useState({ name: '', officialEmailDomain: '' });
   const [message, setMessage] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
 
   async function refresh() {
     const res = await fetch('/api/admin/discoms');
     if (res.ok) setDiscoms((await res.json()).discoms);
+  }
+
+  async function importStandardList() {
+    setImporting(true);
+    setMessage(null);
+    const res = await fetch('/api/admin/discoms/bulk-import', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    setImporting(false);
+    if (res.ok) {
+      setMessage(`Imported/updated ${data.imported} Discom(s) from the standard list.`);
+      refresh();
+    } else {
+      setMessage(data.error ?? 'Bulk import failed.');
+    }
   }
 
   useEffect(() => {
@@ -48,6 +63,20 @@ export default function AdminDiscomsPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold">Recognised Discoms</h1>
+      <div>
+        <button
+          onClick={importStandardList}
+          disabled={importing}
+          className="rounded border border-brand-600 px-4 py-2 text-sm font-medium text-brand-700 disabled:opacity-60"
+        >
+          {importing ? 'Importing…' : 'Import standard Indian DISCOM list'}
+        </button>
+        <p className="mt-1 text-xs text-slate-500">
+          Adds/updates the curated real-DISCOM list from lib/indian-discoms.ts. Safe to run more than once — it
+          upserts by official email domain, never duplicates. Review each entry below afterwards; some domains in
+          that list could not be independently verified and are flagged as such in the file's own comments.
+        </p>
+      </div>
       <form onSubmit={onSubmit} className="flex max-w-xl gap-2">
         <input
           placeholder="Discom name"
