@@ -1,11 +1,11 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { type Transporter } from 'nodemailer';
 
 // Mail stub (SMTP settings from env; MailHog locally per docker-compose.yml).
 // Delivery is real (nodemailer actually sends via SMTP_HOST/PORT) but no
 // transactional templates/branding are built yet — see
 // docs/implementation-status.md.
 
-let transporter: nodemailer.Transporter | undefined;
+let transporter: Transporter | undefined;
 
 function getTransporter() {
   if (!transporter) {

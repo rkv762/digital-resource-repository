@@ -68,6 +68,20 @@ function buildCsp(nonce: string): string {
 // timeout) is re-checked inside each API route via lib/session.resolveSession
 // against the DB, since middleware (Edge runtime) cannot use Prisma here;
 // this check is the coarse, fast first gate.
+// Interim mitigation for GHSA-ffhc-5mcf-pf4q (Next.js App Router + CSP
+// nonce stored-XSS behind a shared cache): every Next.js 14.2.x release up
+// to at least 14.2.35 (the latest at the time this was found, confirmed via
+// `npm audit`) ships this bug; the only real fixes are 15.5.16+/16.2.5+,
+// a major-version jump out of scope to do blind mid-session. The advisory's
+// own documented interim mitigation — strip any inbound
+// Content-Security-Policy-family request header from untrusted traffic
+// before it reaches Next's internals — costs nothing and directly closes
+// the described vector (a malformed/attacker-supplied CSP-related request
+// header reflected unsafely into cached HTML), independent of this app's
+// own nonce (generated fresh per-request via crypto.randomUUID() below,
+// never derived from anything client-supplied).
+const INBOUND_HEADERS_TO_STRIP = ['content-security-policy', 'content-security-policy-report-only'];
+
 export async function middleware(req: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
   const csp = buildCsp(nonce);
@@ -82,8 +96,14 @@ export async function middleware(req: NextRequest) {
     return res;
   }
 
-  if (!guard) {
+  function sanitizedRequestHeaders(): Headers {
     const requestHeaders = new Headers(req.headers);
+    for (const name of INBOUND_HEADERS_TO_STRIP) requestHeaders.delete(name);
+    return requestHeaders;
+  }
+
+  if (!guard) {
+    const requestHeaders = sanitizedRequestHeaders();
     requestHeaders.set('x-nonce', nonce);
     return withCsp(NextResponse.next({ request: { headers: requestHeaders } }));
   }
@@ -101,7 +121,7 @@ export async function middleware(req: NextRequest) {
     return withCsp(NextResponse.redirect(loginUrl));
   }
 
-  const requestHeaders = new Headers(req.headers);
+  const requestHeaders = sanitizedRequestHeaders();
   requestHeaders.set('x-drr-user-id', payload.sub);
   requestHeaders.set('x-drr-login-type', payload.loginType);
   requestHeaders.set('x-nonce', nonce);
