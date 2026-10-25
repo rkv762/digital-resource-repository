@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { loginSchema } from '@/lib/validation';
 import { verifyPassword, hashToken } from '@/lib/crypto';
 import { applyFailedAttempt, isLockedOut, resetAfterSuccess } from '@/lib/lockout';
-import { mfaRequiredForLoginType, generateEmailOtp } from '@/lib/mfa';
+import { mfaRequiredForLoginType, generateEmailOtp, isMfaGloballyDisabled } from '@/lib/mfa';
 import { sendMfaCodeEmail } from '@/lib/mail';
 import { recordAuditEvent } from '@/lib/audit';
 import { createSession, SESSION_COOKIE, DEVICE_COOKIE } from '@/lib/session';
@@ -59,8 +59,11 @@ export async function POST(req: NextRequest) {
 
   await prisma.user.update({ where: { id: user.id }, data: resetAfterSuccess() });
 
-  // FR-2.8: MFA required for every Admin/Reviewer/Approver sign-in.
-  if (mfaRequiredForLoginType(user.loginType) || user.mfaEnabled) {
+  // FR-2.8: MFA required for every Admin/Reviewer/Approver sign-in, unless
+  // temporarily overridden (see lib/mfa.ts#isMfaGloballyDisabled) — every
+  // time that override is actually exercised, it's audit-logged below so
+  // there's a durable record of exactly which sign-ins skipped MFA and why.
+  if (!isMfaGloballyDisabled() && (mfaRequiredForLoginType(user.loginType) || user.mfaEnabled)) {
     const code = generateEmailOtp();
     const challenge = await prisma.mfaChallenge.create({
       data: {
@@ -75,11 +78,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: 'mfa-required', challengeId: challenge.id });
   }
 
+  const mfaWasBypassed = isMfaGloballyDisabled() && (mfaRequiredForLoginType(user.loginType) || user.mfaEnabled);
+
   const outcome = await createSession({ userId: user.id, loginType: user.loginType, deviceId, userAgent: req.headers.get('user-agent'), ipAddress });
   if ('blocked' in outcome) {
     return NextResponse.json({ error: 'device-limit-reached' }, { status: 409 });
   }
 
+  if (mfaWasBypassed) {
+    await recordAuditEvent({ actorId: user.id, action: 'login.mfa_bypassed_by_override', targetType: 'User', targetId: user.id, result: 'SUCCESS', sessionId: outcome.sessionId, ipAddress });
+  }
   await recordAuditEvent({ actorId: user.id, action: 'login.success', targetType: 'User', targetId: user.id, result: 'SUCCESS', sessionId: outcome.sessionId, ipAddress });
 
   const res = NextResponse.json({ status: 'ok', loginType: user.loginType });
